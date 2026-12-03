@@ -9,7 +9,8 @@ use crate::i18n::{fill, pct, t};
 use crate::theme::{Theme, size};
 use crate::ui::{self, choice};
 use gpui::{
-    AnyElement, Context, IntoElement, Role, SharedString, Toggled, Window, div, prelude::*, px,
+    AnyElement, Context, IntoElement, PathBuilder, Role, SharedString, Toggled, Window, canvas,
+    div, point, prelude::*, px,
 };
 use lueur_core::scene::Tint;
 use std::collections::BTreeSet;
@@ -324,21 +325,14 @@ impl LightingPage {
                             .into_any_element()
                     })
                     .collect::<Vec<_>>();
-                // A colour of one's own: a ring of every hue that opens a
+                // A colour of one's own: a wheel of every hue that opens a
                 // hue slider under the palette.
                 let custom = t(cx, "custom_colour");
                 let page = cx.entity().downgrade();
                 let open = self.custom_colour;
                 let any = swatch("colour-any", custom.clone(), !in_palette || open, theme)
                     .aria_expanded(open)
-                    .overflow_hidden()
-                    .child(
-                        div().size_full().flex().children(
-                            hue_stops()
-                                .into_iter()
-                                .map(|c| div().flex_1().h_full().bg(c)),
-                        ),
-                    )
+                    .child(hue_wheel())
                     .on_click(move |_, _, cx| {
                         let _ = page.update(cx, |p, cx| {
                             p.custom_colour = !p.custom_colour;
@@ -404,6 +398,36 @@ pub(super) fn row_control(card: f32, control: impl IntoElement) -> gpui::Div {
 }
 
 /// A round colour to pick, ringed in the text's ink when it is the one.
+/// Every hue round a disc, painted as thin wedges from the centre: GPUI
+/// clips a background to rounded corners but not a row of children, so
+/// stripes would show as a square.
+fn hue_wheel() -> impl IntoElement {
+    const WEDGES: usize = 48;
+    canvas(
+        |_, _, _| {},
+        |bounds, _, window, _| {
+            let c = bounds.center();
+            let r = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0;
+            let at = |turn: f32| {
+                let a = (turn * 360.0 - 90.0).to_radians();
+                point(c.x + px(r * a.cos()), c.y + px(r * a.sin()))
+            };
+            for i in 0..WEDGES {
+                let from = i as f32 / WEDGES as f32;
+                // A sliver of overlap so no seam shows between wedges.
+                let to = (i as f32 + 1.15) / WEDGES as f32;
+                let mut b = PathBuilder::fill();
+                b.add_polygon(&[c, at(from), at((from + to) / 2.0), at(to)], true);
+                if let Ok(path) = b.build() {
+                    let hue = (from + 0.5 / WEDGES as f32) * 360.0;
+                    window.paint_path(path, rgb8(hue_rgb(hue), 1.0));
+                }
+            }
+        },
+    )
+    .size_full()
+}
+
 fn swatch(
     id: impl Into<gpui::ElementId>,
     name: SharedString,
