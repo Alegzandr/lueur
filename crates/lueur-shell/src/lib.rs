@@ -31,6 +31,7 @@ mod power_watch;
 pub mod runner;
 pub mod secrets;
 pub mod service;
+pub mod share;
 pub mod sleep;
 pub mod state;
 pub mod tray_model;
@@ -77,6 +78,9 @@ pub enum Event {
     /// Bring the main window up: the tray asked, or a tray action failed
     /// with no window visible to say so.
     FocusMain,
+    /// What the Share page shows changed: a computer became visible or
+    /// hidden, an offer arrived, or one sent from here was answered.
+    ShareChanged,
 }
 
 /// What a front end does with the shell's events. Called from any thread.

@@ -398,30 +398,6 @@ impl SettingsPage {
             .into_any_element(),
         ));
 
-        let (export, import) = (self.lueur.clone(), self.lueur.clone());
-        rows.push((
-            t(cx, "config_file"),
-            Some(t(cx, "config_file_tip")),
-            div()
-                .flex()
-                .gap(px(size::S2))
-                .child(ui::button(
-                    "export",
-                    t(cx, "export"),
-                    false,
-                    theme,
-                    move |_, _, cx| export.update(cx, |l, cx| l.export_config(cx)),
-                ))
-                .child(ui::button(
-                    "import",
-                    t(cx, "import"),
-                    false,
-                    theme,
-                    move |_, _, cx| import.update(cx, |l, cx| l.import_config(cx)),
-                ))
-                .into_any_element(),
-        ));
-
         let lueur = self.lueur.clone();
         rows.push((
             t(cx, "logs"),

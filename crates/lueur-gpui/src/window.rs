@@ -2,7 +2,7 @@
 //! the toasts over them.
 
 use crate::app::{
-    GoBulbs, GoLighting, GoRoom, GoSettings, NextControl, PreviousControl, ToggleEffect,
+    GoBulbs, GoLighting, GoRoom, GoSettings, GoShare, NextControl, PreviousControl, ToggleEffect,
 };
 use crate::i18n::{self, t};
 use crate::state::{Lueur, Toast, View, model};
@@ -51,6 +51,7 @@ impl PageColumn {
             View::Lighting => self.pages.lighting.clone().into_any_element(),
             View::Room => self.pages.room.clone().into_any_element(),
             View::Bulbs => self.pages.bulbs.clone().into_any_element(),
+            View::Share => self.pages.share.clone().into_any_element(),
             View::Settings => self.pages.settings.clone().into_any_element(),
         }
     }
@@ -107,16 +108,25 @@ impl MainWindow {
             .iter()
             .filter(|light| l.config.binding_for(&light.id).is_none())
             .count();
+        // Offers of bulbs waiting for an answer, counted on Share.
+        let offers = l.share.offers.len();
         let mod_key = if cfg!(target_os = "macos") {
             "Meta"
         } else {
             "Control"
         };
         let unbound_label = t(cx, "unbound_badge");
+        let offers_label = t(cx, "offers_badge");
         let nav = View::ALL.iter().enumerate().map(|(i, &view)| {
             let selected = view == current;
             let label = t(cx, view.label_key());
-            let badge = (view == View::Bulbs && unbound > 0).then_some(unbound);
+            // An offer waits on the user, so its count is amber; lights
+            // without a bulb are only a count.
+            let badge = match view {
+                View::Bulbs if unbound > 0 => Some((unbound, unbound_label.clone(), false)),
+                View::Share if offers > 0 => Some((offers, offers_label.clone(), true)),
+                _ => None,
+            };
             let fg = if selected { theme.text } else { theme.text_2 };
             // The current page's icon is amber, like the light it is about.
             let icon_color = if selected { theme.active } else { fg };
@@ -125,8 +135,8 @@ impl MainWindow {
                 theme,
             )
             .role(Role::Tab)
-            .aria_label(match badge {
-                Some(n) => SharedString::from(format!("{label}, {unbound_label}: {n}")),
+            .aria_label(match &badge {
+                Some((n, what, _)) => SharedString::from(format!("{label}, {what}: {n}")),
                 None => label.clone(),
             })
             .aria_selected(selected)
@@ -149,14 +159,23 @@ impl MainWindow {
             .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
             .child(ui::icon(view.icon(), 18.0, selected, icon_color))
             .child(div().flex_1().child(label))
-            .when_some(badge, |d, n| {
+            .when_some(badge, |d, (n, _, waiting)| {
                 d.child(
                     div()
                         .px(px(6.0))
                         .rounded_full()
-                        .bg(theme.surface_hover)
+                        .bg(if waiting {
+                            theme.active_soft
+                        } else {
+                            theme.surface_hover
+                        })
                         .text_size(px(size::T_XS))
-                        .text_color(theme.text_2)
+                        .when(waiting, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if waiting {
+                            theme.active_text
+                        } else {
+                            theme.text_2
+                        })
                         .child(n.to_string()),
                 )
             })
@@ -408,6 +427,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &GoLighting, _, cx| this.go(View::Lighting, cx)))
             .on_action(cx.listener(|this, _: &GoRoom, _, cx| this.go(View::Room, cx)))
             .on_action(cx.listener(|this, _: &GoBulbs, _, cx| this.go(View::Bulbs, cx)))
+            .on_action(cx.listener(|this, _: &GoShare, _, cx| this.go(View::Share, cx)))
             .on_action(cx.listener(|this, _: &GoSettings, _, cx| this.go(View::Settings, cx)))
             .on_action(cx.listener(|this, _: &ToggleEffect, _, cx| {
                 this.lueur.update(cx, |l, cx| l.toggle_effect(cx));

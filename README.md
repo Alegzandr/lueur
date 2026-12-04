@@ -108,8 +108,7 @@ date.
         <img src="docs/screenshots/settings-dark.png" alt="The Settings page: following fullscreen games and videos, the screen, the music's sound source, language, appearance and startup.">
       </picture>
       <p><b>Settings</b>: following fullscreen games, the sound the music
-      follows, English or French, light or dark, start at login, and a backup
-      of your setup.</p>
+      follows, English or French, light or dark, and start at login.</p>
     </td>
   </tr>
 </table>
@@ -272,7 +271,7 @@ others in coarser steps.
 - **At login.** *Open at login* and *Start hidden in the tray* in Settings
   (on Linux, without a tray, Lueur opens its window); each light picks up
   the effect it was left playing.
-- **Keyboard.** <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>4</kbd>
+- **Keyboard.** <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>5</kbd>
   switches page, <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> starts or
   stops. On the room plan, arrows nudge the selection (<kbd>Shift</kbd> for
   bigger steps), <kbd>Delete</kbd> removes it, <kbd>Esc</kbd> deselects, and
@@ -317,11 +316,22 @@ others in coarser steps.
   a bulb from another computer, and the sleep timer only puts out the
   lights it drives. A Yeelight that another app streams to is left alone
   the same way. Every computer needs this version or later for it.
-- **Backup.** **Settings → Configuration** exports your setup to a file and
-  imports it back, to keep a copy or move to another computer. The file holds
-  no password or key, so it is safe to share; on another computer, pair the
-  bridges and import Smart Life again. An import keeps the pairings already
-  made on this computer.
+- **Sending your bulbs to another computer.** On the computer that
+  receives, open **Share** and turn on *Visible*: for ten minutes the other
+  computers running Lueur on the network see it by its name. On yours, open
+  **Share**, and next to that name press *Send my bulbs*. The other computer
+  shows who sends how many bulbs, by name and brand, and adds them or
+  refuses them in one go. A bulb it already has keeps its place on its
+  plan and takes the new name and details; a new one is added to the room,
+  to place on the plan. Only the bulbs travel, with their names: each
+  computer keeps its own room. Keys never travel: Philips Hue and Nanoleaf
+  bulbs light up there once paired on that computer, and Smart Life bulbs
+  once signed in to Smart Life, both on the **Bulbs** page.
+- **Backup.** **Share → By file** exports your setup to a file and imports
+  it back, to keep a copy or move to another computer. The file holds the
+  whole configuration, room included, but no password or key, so it is safe
+  to share; on another computer, pair the bridges and import Smart Life
+  again. An import keeps the pairings already made on this computer.
 
 ## How the room mapping works
 

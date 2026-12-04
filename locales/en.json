@@ -313,8 +313,6 @@
     "start_tray": "Start hidden in the tray",
     "keep_running": "Keep running when closed",
     "reset_to": "Reset to {v}",
-    "config_file": "Configuration",
-    "config_file_tip": "Room, bulbs and settings, to keep a copy or move to another computer. No password or key goes in the file: on the other computer, pair the bridges and import Smart Life again.",
     "logs": "Logs",
     "logs_tip": "What Lueur did, to attach to a bug report. They hold no password or key.",
     "open_logs": "Open logs folder",
@@ -387,7 +385,47 @@
     "unverified_pair_again": "Pair again",
     "unverified_not_mine": "Not mine",
     "unverified_confirmed": "{name} confirmed.",
-    "credentials_unsealed": "Hue, Nanoleaf and Smart Life credentials are stored unencrypted: no system keyring is available."
+    "credentials_unsealed": "Hue, Nanoleaf and Smart Life credentials are stored unencrypted: no system keyring is available.",
+    "nav_share": "Share",
+    "offers_badge": "Bulbs offered",
+    "share_see": "See",
+    "share_offer_title": "{host} sends you {bulbs}",
+    "share_intro": "Send your bulbs to another computer running Lueur on this network.",
+    "share_receive": "Receive",
+    "share_visible": "Visible on the network",
+    "share_visible_off": "Turn on Visible to receive bulbs: the other computers running Lueur on this network will see this one as “{host}” for {minutes} minutes.",
+    "share_visible_on": "Visible as “{host}”",
+    "share_send": "Send",
+    "share_looking": "Looking on the network…",
+    "share_empty_title": "No other computer is visible",
+    "share_send_none": "Send my bulbs",
+    "share_send_to": "{action} to {host}",
+    "share_send_again": "Send again",
+    "share_sending": "Sending…",
+    "share_sent_waiting": "Waiting for an answer…",
+    "share_sent_accepted": "Accepted",
+    "share_sent_refused": "Refused",
+    "share_sent_unanswered": "No answer",
+    "share_no_bulbs": "Your room has no bulb to send yet: add some on the Bulbs page.",
+    "share_open_bulbs": "Open Bulbs",
+    "share_offer_known": "Bulbs you already have keep their place on your plan; their names and details are updated.",
+    "share_offer_new": "New ones are added to the room, to place on the plan.",
+    "share_in_room": "Already here",
+    "share_and": " and ",
+    "share_refuse": "Refuse",
+    "share_accept": "Add the bulbs",
+    "share_place": "Place on the plan",
+    "share_file": "By file",
+    "e_share_gone": "That computer is no longer visible, or the offer was already answered or has expired.",
+    "e_share_no_bulbs": "No light of the room has a bulb to send.",
+    "e_share_too_many": "At most {subject} bulbs can be sent at once.",
+    "share_keys": "{brands} bulbs come without their keys: they light up here once paired, or signed in to Smart Life, on the Bulbs page.",
+    "share_visible_short": "Visible",
+    "share_hidden_title": "This computer is not visible",
+    "share_waiting_offer": "Waiting for an offer…",
+    "share_empty_how": "On the other computer, open Lueur, go to Share and turn on Visible.",
+    "share_export_tip": "Save the whole configuration to a file, room included, without passwords or keys.",
+    "share_import_tip": "Replace this configuration with the one in a file."
   },
   "counts": {
     "n_found": [
@@ -413,6 +451,30 @@
     "tuya_add_n": [
       "Add the bulb",
       "Add the {n} bulbs"
+    ],
+    "share_offer_bulbs": [
+      "{n} bulb",
+      "{n} bulbs"
+    ],
+    "share_minutes_left": [
+      "{n} more minute",
+      "{n} more minutes"
+    ],
+    "share_send_n": [
+      "Send my bulb",
+      "Send my {n} bulbs"
+    ],
+    "share_added": [
+      "{n} bulb added",
+      "{n} bulbs added"
+    ],
+    "share_updated": [
+      "{n} updated",
+      "{n} updated"
+    ],
+    "share_updated_only": [
+      "{n} bulb updated",
+      "{n} bulbs updated"
     ]
   }
 }

@@ -27,6 +27,7 @@ actions!(
         GoLighting,
         GoRoom,
         GoBulbs,
+        GoShare,
         GoSettings,
         ToggleEffect,
         NextControl,
@@ -79,19 +80,28 @@ pub fn follow_reduced_motion(cx: &mut App) {
     let _ = cx;
 }
 
-/// Ctrl (⌘ on a Mac) and 1 to 4 switch page, and Enter starts or stops.
+/// Ctrl (⌘ on a Mac) and 1 to 5 switch page, in the sidebar's order, and
+/// Enter starts or stops.
 #[cfg(target_os = "macos")]
-const KEYS: [&str; 5] = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-enter"];
+const KEYS: [&str; 6] = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-enter"];
 #[cfg(not(target_os = "macos"))]
-const KEYS: [&str; 5] = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-enter"];
+const KEYS: [&str; 6] = [
+    "ctrl-1",
+    "ctrl-2",
+    "ctrl-3",
+    "ctrl-4",
+    "ctrl-5",
+    "ctrl-enter",
+];
 
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(KEYS[0], GoLighting, None),
         KeyBinding::new(KEYS[1], GoRoom, None),
         KeyBinding::new(KEYS[2], GoBulbs, None),
-        KeyBinding::new(KEYS[3], GoSettings, None),
-        KeyBinding::new(KEYS[4], ToggleEffect, None),
+        KeyBinding::new(KEYS[3], GoShare, None),
+        KeyBinding::new(KEYS[4], GoSettings, None),
+        KeyBinding::new(KEYS[5], ToggleEffect, None),
         KeyBinding::new("tab", NextControl, None),
         KeyBinding::new("shift-tab", PreviousControl, None),
     ]);

@@ -12,6 +12,10 @@
 //! the effect playing here on that light stops there, and the state is
 //! recorded, so every computer shows the room alike (`lights::follow_set`).
 //!
+//! The same thread carries the messages of the Share page (`share.rs`), on
+//! the same port: a computer saying it is visible, the bulbs offered to it,
+//! its answer.
+//!
 //! Only announcements from a private or link-local address are read, at
 //! most `lease::MAX_DATAGRAM` bytes of them, and nothing they say is ever
 //! sent to a bulb as it is heard: the worst a forged one can do is make a
@@ -19,6 +23,7 @@
 //! light was set to, which the user's next change overrides.
 
 use crate::lights;
+use crate::share::{self, Target};
 use crate::state::AppState;
 use crate::{Event, Shell};
 use lueur_core::device::common::{broadcast_targets, is_lan};
@@ -102,17 +107,21 @@ fn bind() -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
-fn send(socket: &UdpSocket, targets: &[Ipv4Addr], a: &Announce) {
-    let bytes = a.encode();
+fn send(socket: &UdpSocket, targets: &[Ipv4Addr], bytes: &[u8]) {
     for ip in targets {
-        if let Err(e) = socket.send_to(&bytes, SocketAddrV4::new(*ip, PORT)) {
-            log::debug!("cannot tell the other computers running Lueur: {e}");
-        }
+        send_to(socket, SocketAddrV4::new(*ip, PORT), bytes);
+    }
+}
+
+fn send_to(socket: &UdpSocket, to: SocketAddrV4, bytes: &[u8]) {
+    if let Err(e) = socket.send_to(bytes, to) {
+        log::debug!("cannot tell the other computers running Lueur: {e}");
     }
 }
 
 fn run(shell: &Shell, sets: &Sender<(String, Set)>) {
     let leases = Arc::clone(&shell.leases);
+    let shares = &shell.share;
     let socket = match bind() {
         Ok(s) => s,
         Err(e) => {
@@ -120,19 +129,26 @@ fn run(shell: &Shell, sets: &Sender<(String, Set)>) {
             return;
         }
     };
-    let mut buf = vec![0u8; lease::MAX_DATAGRAM + 1];
+    // Room for the largest share message; an announcement is still held to
+    // its own, smaller limit by `Announce::decode`.
+    let mut buf = vec![0u8; lease::MAX_DATAGRAM.max(share::MAX_DATAGRAM) + 1];
     let mut targets: Vec<Ipv4Addr> = Vec::new();
     let mut targeted: Option<Instant> = None;
     let mut seen = leases.version();
     let mut notified: Option<Instant> = None;
+    let mut shared = shares.version();
+    let mut told: Option<Instant> = None;
     loop {
         match socket.recv_from(&mut buf) {
-            Ok((n, SocketAddr::V4(from))) if n <= lease::MAX_DATAGRAM && is_lan(*from.ip()) => {
-                if let Some(a) = Announce::decode(&buf[..n]) {
+            Ok((n, SocketAddr::V4(from))) if n < buf.len() && is_lan(*from.ip()) => {
+                let bytes = &buf[..n];
+                if let Some(a) = Announce::decode(bytes) {
                     leases.hear(a);
                     for set in leases.heard_sets() {
                         let _ = sets.send(set);
                     }
+                } else {
+                    shares.hear(bytes, from);
                 }
             }
             Ok(_) => {}
@@ -149,12 +165,22 @@ fn run(shell: &Shell, sets: &Sender<(String, Set)>) {
             }
         }
         leases.tick();
-        if let Some(a) = leases.outgoing() {
-            if targeted.is_none_or(|t| t.elapsed() >= RETARGET) {
-                targets = broadcast_targets();
-                targeted = Some(Instant::now());
+        shares.tick();
+        let claims = leases.outgoing();
+        let sharing = shares.outgoing();
+        let broadcasts = claims.is_some() || sharing.iter().any(|(t, _)| *t == Target::Broadcast);
+        if broadcasts && targeted.is_none_or(|t| t.elapsed() >= RETARGET) {
+            targets = broadcast_targets();
+            targeted = Some(Instant::now());
+        }
+        if let Some(a) = claims {
+            send(&socket, &targets, &a.encode());
+        }
+        for (target, bytes) in sharing {
+            match target {
+                Target::Broadcast => send(&socket, &targets, &bytes),
+                Target::To(to) => send_to(&socket, to, &bytes),
             }
-            send(&socket, &targets, &a);
         }
         let version = leases.version();
         // A change held back by the gap goes out on a later pass.
@@ -163,20 +189,35 @@ fn run(shell: &Shell, sets: &Sender<(String, Set)>) {
             notified = Some(Instant::now());
             shell.emit(Event::EffectChanged(None));
         }
+        let version = shares.version();
+        if version != shared && told.is_none_or(|t| t.elapsed() >= NOTIFY_GAP) {
+            shared = version;
+            told = Some(Instant::now());
+            shell.emit(Event::ShareChanged);
+        }
     }
 }
 
-/// Tell the others at once that this instance lets go of every bulb, as it
-/// quits, rather than leave them waiting for its claims to run out.
+/// Tell the others at once that this instance lets go of every bulb, and
+/// that it is no longer visible to share bulbs with, as it quits, rather
+/// than leave them waiting for its claims to run out.
 pub fn leave(state: &AppState) {
     state.leases.leave();
-    let Some(a) = state.leases.outgoing() else {
+    let claims = state.leases.outgoing();
+    let hidden = state.share.leave();
+    if claims.is_none() && hidden.is_none() {
         return;
-    };
+    }
     if let Ok(socket) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
         && socket.set_broadcast(true).is_ok()
     {
-        send(&socket, &broadcast_targets(), &a);
+        let targets = broadcast_targets();
+        if let Some(a) = claims {
+            send(&socket, &targets, &a.encode());
+        }
+        if let Some(bytes) = hidden {
+            send(&socket, &targets, &bytes);
+        }
     }
 }
 

@@ -35,7 +35,7 @@ pub fn fresh_positions(config: &AppConfig, count: usize) -> Vec<Vec2> {
     crate::views::room::plan::fresh_positions(&config.room, count)
 }
 
-fn new_light(name: String, pos: Vec2) -> Light {
+pub(crate) fn new_light(name: String, pos: Vec2) -> Light {
     Light {
         id: crate::views::room::plan::new_light_id(),
         name,

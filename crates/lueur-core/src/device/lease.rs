@@ -147,9 +147,16 @@ impl Announce {
 /// to [`MAX_HOST`]. Invisible formatting characters go too, so a name cannot
 /// turn the text around it backwards.
 pub fn clean_host(name: &str) -> String {
+    clean_text(name, MAX_HOST)
+}
+
+/// A name heard on the network made fit to show, as [`clean_host`] does,
+/// cut to `max` characters: the bulbs another computer shares are named
+/// this way too.
+pub fn clean_text(name: &str, max: usize) -> String {
     name.chars()
         .filter(|c| !c.is_control() && !is_format(*c))
-        .take(MAX_HOST)
+        .take(max)
         .collect::<String>()
         .trim()
         .to_string()

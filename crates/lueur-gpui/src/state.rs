@@ -16,6 +16,7 @@ use lueur_core::config::AppConfig;
 use lueur_shell::error::{AppError, AppResult};
 use lueur_shell::identity::Unverified;
 use lueur_shell::service::{self, EffectStatus};
+use lueur_shell::share::{self, ShareStatus};
 use lueur_shell::sleep::Status as SleepStatus;
 use lueur_shell::{Event, Shell};
 use std::rc::Rc;
@@ -28,11 +29,18 @@ pub enum View {
     Lighting,
     Room,
     Bulbs,
+    Share,
     Settings,
 }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Lighting, View::Room, View::Bulbs, View::Settings];
+    pub const ALL: [View; 5] = [
+        View::Lighting,
+        View::Room,
+        View::Bulbs,
+        View::Share,
+        View::Settings,
+    ];
 
     /// The key of its name in the catalogs.
     pub fn label_key(self) -> &'static str {
@@ -40,6 +48,7 @@ impl View {
             View::Lighting => "nav_lighting",
             View::Room => "nav_room",
             View::Bulbs => "nav_bulbs",
+            View::Share => "nav_share",
             View::Settings => "nav_settings",
         }
     }
@@ -50,6 +59,7 @@ impl View {
             View::Lighting => "home",
             View::Room => "plan",
             View::Bulbs => "bulb",
+            View::Share => "share",
             View::Settings => "sliders",
         }
     }
@@ -59,7 +69,7 @@ impl View {
 pub type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The page the window opens on: Lighting, or in a development build the
-/// one `LUEUR_START_VIEW` names (lighting, room, bulbs, settings), to picture
+/// one `LUEUR_START_VIEW` names (lighting, room, bulbs, share, settings), to picture
 /// a page with `scripts/dev/snap.ps1`.
 fn start_view() -> View {
     let wanted = cfg!(debug_assertions)
@@ -68,6 +78,7 @@ fn start_view() -> View {
     match wanted.as_deref() {
         Some("room") => View::Room,
         Some("bulbs") => View::Bulbs,
+        Some("share") => View::Share,
         Some("settings") => View::Settings,
         _ => View::Lighting,
     }
@@ -124,6 +135,15 @@ pub struct Lueur {
     /// True while something on the room's plan is being dragged. The
     /// effects restart on a changed room only once the drag ends.
     pub arranging: bool,
+    /// What the Share page shows, as last asked of the shell, and when: the
+    /// time this computer stays visible counts down from there.
+    pub share: ShareStatus,
+    pub share_at: Instant,
+    /// How many bulbs this computer would send; none until first asked.
+    pub share_bulbs: Option<usize>,
+    /// True once the share status was read once, so the offers already
+    /// waiting at launch are not announced as news.
+    share_known: bool,
     save: Option<Task<()>>,
     _poll: Option<Task<()>>,
 }
@@ -176,6 +196,10 @@ impl Lueur {
             selected_light: None,
             power_busy: Vec::new(),
             arranging: false,
+            share: ShareStatus::default(),
+            share_at: Instant::now(),
+            share_bulbs: None,
+            share_known: false,
             save: None,
             _poll: Some(poll),
         }
@@ -375,6 +399,11 @@ impl Lueur {
     pub fn show(&mut self, view: View, cx: &mut Context<Self>) {
         if self.view != view {
             self.view = view;
+            // Computers come and go on the network: the Share page opens
+            // on what is there now.
+            if view == View::Share {
+                self.refresh_share(cx);
+            }
             cx.notify();
         }
     }
@@ -386,6 +415,50 @@ impl Lueur {
             |s| Ok(service::effect_status(s)),
             |this, status, _| this.status = status,
         );
+    }
+
+    /// Ask the shell again what the Share page shows. An offer that came in
+    /// while another page shows is announced, with a way to it.
+    pub fn refresh_share(&mut self, cx: &mut Context<Self>) {
+        self.run(
+            cx,
+            |s| {
+                let bulbs = share::bulbs_to_send(s).map(|b| b.len()).ok();
+                Ok((share::status(s), bulbs))
+            },
+            |this, (status, bulbs), cx| {
+                let news: Vec<(String, usize)> = status
+                    .offers
+                    .iter()
+                    .filter(|o| !this.share.offers.iter().any(|x| x.id == o.id))
+                    .map(|o| (o.host.clone(), o.bulbs.len()))
+                    .collect();
+                let announce = this.share_known && this.view != View::Share;
+                this.share = status;
+                this.share_at = Instant::now();
+                if bulbs.is_some() {
+                    this.share_bulbs = bulbs;
+                }
+                this.share_known = true;
+                if announce {
+                    for (host, n) in news {
+                        let text = offer_title(this.lang(), &host, n);
+                        let see = Rc::new(|_: &mut Window, cx: &mut App| {
+                            model(cx).update(cx, |l, cx| l.show(View::Share, cx));
+                        });
+                        let label = this.t("share_see");
+                        this.inform_with(text, label, see, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    /// How long this computer stays visible from now, if it is.
+    pub fn visible_left(&self) -> Option<Duration> {
+        self.share
+            .visible_left
+            .map(|left| left.saturating_sub(self.share_at.elapsed()))
     }
 
     /// Read the config again: the tray, a mood or the natural light changed
@@ -497,11 +570,21 @@ impl Lueur {
             Event::DevicesUnverified(list) => self.unverified = list,
             Event::SleepChanged(status) => self.sleep = status.map(|s| (s, Instant::now())),
             Event::UpdateReady(version) => self.update_ready = Some(version),
+            Event::ShareChanged => self.refresh_share(cx),
             // The app's, not the window's: see `app::handle`.
             Event::TrayStale { .. } | Event::FocusMain => {}
         }
         cx.notify();
     }
+}
+
+/// "PC-SALON sends you 3 bulbs", the heading of an offer and its toast.
+pub fn offer_title(lang: Lang, host: &str, n: usize) -> String {
+    let count = i18n::counted(lang, "share_offer_bulbs", n);
+    i18n::fill(
+        &i18n::text(lang, "share_offer_title"),
+        &[("host", host), ("bulbs", &count)],
+    )
 }
 
 /// Speak `lang`, and tell the shell so the tray does too.

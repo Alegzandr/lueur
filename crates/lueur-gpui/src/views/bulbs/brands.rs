@@ -18,7 +18,7 @@ pub fn family_name(family: &str) -> &'static str {
 }
 
 /// The brand, then the model when the bulb reports one.
-fn brand(family: &str, model: &str) -> String {
+pub(crate) fn brand(family: &str, model: &str) -> String {
     [family_name(family), model]
         .into_iter()
         .filter(|s| !s.is_empty())

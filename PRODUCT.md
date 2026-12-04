@@ -63,16 +63,18 @@ Several things together, the first one leading:
 
 - Used at night in a dim room, often while a fullscreen game or film runs;
   the window is opened briefly between sessions, the tray menu during them.
-- Four pages: **Lighting** (Screen, effects, moods, per-light controls,
-  sleep timer), **Room** (top-down floor plan to draw on), **Bulbs**
-  (discovery, identify, pairing, Smart Life import), **Settings**.
+- Five pages: **Lighting** (Screen, effects, moods, a white or a colour
+  of one's own, per-light controls, sleep timer), **Room** (top-down floor
+  plan to draw on), **Bulbs** (discovery, identify, pairing, Smart Life
+  import), **Share** (send one's bulbs to another computer running Lueur,
+  the configuration file), **Settings**.
 - On Windows, Screen starts by itself when a game or video goes
   fullscreen and restores each light afterwards.
 - Several computers in the house can run Lueur; whoever changes a light
   last has it. A light set by hand on one shows the same on the others; a
   bulb one plays an effect on shows that computer's name on the others,
   with *Take over*.
-- Keyboard: Ctrl/⌘ + 1–4 switches page, Ctrl/⌘ + Enter starts or stops;
+- Keyboard: Ctrl/⌘ + 1–5 switches page, Ctrl/⌘ + Enter starts or stops;
   on the plan, arrows nudge, Delete removes, Esc deselects, Shift snaps.
 - Updates install themselves at launch, signed and forward-only.
 

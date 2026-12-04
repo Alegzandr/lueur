@@ -6,6 +6,7 @@ use crate::identity::Unverified;
 use crate::manual::Manual;
 use crate::peers;
 use crate::runner;
+use crate::share;
 use crate::sleep;
 use crate::vault::{self, Vault};
 use lueur_core::config::{self, AppConfig};
@@ -34,6 +35,9 @@ pub struct AppState {
     /// The bulbs other computers running Lueur drive, and ours (see
     /// `peers.rs`).
     pub leases: Arc<Leases>,
+    /// The computers visible to share bulbs with, and the offers on the way
+    /// in and out (see `share.rs`).
+    pub share: share::Table,
     /// Language the interface resolved to ("en" or "fr"), reported by the
     /// frontend so the tray menu can match it.
     pub ui_language: Mutex<&'static str>,
@@ -59,6 +63,10 @@ impl AppState {
         let vault = Vault::open(&data_dir, &mut config);
         let migrate = plain && matches!(vault, Vault::Ready { .. });
         let manual = Manual::default();
+        // One id for this launch, by which the other computers know it both
+        // when it claims a bulb and when it shares some.
+        let me = uuid::Uuid::new_v4().to_string();
+        let host = peers::host_name();
         let state = AppState {
             data_dir,
             config: Mutex::new(config),
@@ -68,11 +76,8 @@ impl AppState {
             manual,
             auto_owner: Mutex::new(auto::Owner::default()),
             sleep: sleep::Timer::default(),
-            leases: Arc::new(Leases::new(
-                uuid::Uuid::new_v4().to_string(),
-                peers::host_name(),
-                lease::LISTEN,
-            )),
+            share: share::Table::new(me.clone(), host.clone()),
+            leases: Arc::new(Leases::new(me, host, lease::LISTEN)),
             ui_language: Mutex::new("en"),
         };
         if migrate && let Err(e) = state.persist() {

@@ -7,10 +7,10 @@
 //! search running, the pairing and the sign-in under way. What it changes in
 //! the room goes through [`actions`] to the app's [`Lueur`].
 
-mod actions;
+pub(crate) mod actions;
 pub(crate) mod brands;
 mod check;
-mod controls;
+pub(crate) mod controls;
 mod lights;
 mod network;
 mod pairing;

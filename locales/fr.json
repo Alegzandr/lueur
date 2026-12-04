@@ -313,8 +313,6 @@
     "start_tray": "Démarrer dans la zone de notification",
     "keep_running": "Continuer après la fermeture de la fenêtre",
     "reset_to": "Rétablir {v}",
-    "config_file": "Configuration",
-    "config_file_tip": "Pièce, ampoules et réglages, pour en garder une copie ou passer sur un autre ordinateur. Le fichier ne contient ni mot de passe ni clé : sur l'autre ordinateur, appairez à nouveau les ponts et réimportez Smart Life.",
     "logs": "Journaux",
     "logs_tip": "Ce que Lueur a fait, à joindre à un signalement de bug. Ils ne contiennent ni mot de passe ni clé.",
     "open_logs": "Ouvrir le dossier des journaux",
@@ -387,7 +385,47 @@
     "unverified_pair_again": "Appairer à nouveau",
     "unverified_not_mine": "Ce n'est pas le mien",
     "unverified_confirmed": "{name} confirmé.",
-    "credentials_unsealed": "Les identifiants Hue, Nanoleaf et Smart Life sont enregistrés en clair : aucun trousseau système n'est disponible."
+    "credentials_unsealed": "Les identifiants Hue, Nanoleaf et Smart Life sont enregistrés en clair : aucun trousseau système n'est disponible.",
+    "nav_share": "Partage",
+    "offers_badge": "Ampoules proposées",
+    "share_see": "Voir",
+    "share_offer_title": "{host} vous envoie {bulbs}",
+    "share_intro": "Envoyez vos ampoules à un autre ordinateur où Lueur est ouvert, sur ce réseau.",
+    "share_receive": "Recevoir",
+    "share_visible": "Visible sur le réseau",
+    "share_visible_off": "Activez Visible pour recevoir des ampoules : les autres ordinateurs où Lueur est ouvert sur ce réseau verront celui-ci sous le nom « {host} » pendant {minutes} minutes.",
+    "share_visible_on": "Visible sous le nom « {host} »",
+    "share_send": "Envoyer",
+    "share_looking": "Recherche sur le réseau…",
+    "share_empty_title": "Aucun autre ordinateur visible",
+    "share_send_none": "Envoyer mes ampoules",
+    "share_send_to": "{action} à {host}",
+    "share_send_again": "Envoyer à nouveau",
+    "share_sending": "Envoi…",
+    "share_sent_waiting": "En attente de réponse…",
+    "share_sent_accepted": "Acceptées",
+    "share_sent_refused": "Refusées",
+    "share_sent_unanswered": "Pas de réponse",
+    "share_no_bulbs": "Votre pièce n'a encore aucune ampoule à envoyer : ajoutez-en depuis la page Ampoules.",
+    "share_open_bulbs": "Ouvrir Ampoules",
+    "share_offer_known": "Celles que vous avez déjà gardent leur place sur votre plan ; leur nom et leurs détails sont mis à jour.",
+    "share_offer_new": "Les nouvelles sont ajoutées à la pièce, à placer sur le plan.",
+    "share_in_room": "Déjà ici",
+    "share_and": " et ",
+    "share_refuse": "Refuser",
+    "share_accept": "Ajouter les ampoules",
+    "share_place": "Placer sur le plan",
+    "share_file": "Par fichier",
+    "e_share_gone": "Cet ordinateur n'est plus visible, ou l'offre a déjà reçu une réponse ou a expiré.",
+    "e_share_no_bulbs": "Aucune lumière de la pièce n'a d'ampoule à envoyer.",
+    "e_share_too_many": "On ne peut pas envoyer plus de {subject} ampoules à la fois.",
+    "share_keys": "Les ampoules {brands} arrivent sans leurs clés : elles s'allumeront ici après appairage, ou connexion à Smart Life, depuis la page Ampoules.",
+    "share_visible_short": "Visible",
+    "share_hidden_title": "Cet ordinateur n'est pas visible",
+    "share_waiting_offer": "En attente d'une offre…",
+    "share_empty_how": "Sur l'autre ordinateur, ouvrez Lueur, allez dans Partage et activez Visible.",
+    "share_export_tip": "Enregistre toute la configuration dans un fichier, pièce comprise, sans mot de passe ni clé.",
+    "share_import_tip": "Remplace cette configuration par celle d'un fichier."
   },
   "counts": {
     "n_found": [
@@ -413,6 +451,30 @@
     "tuya_add_n": [
       "Ajouter l'ampoule",
       "Ajouter les {n} ampoules"
+    ],
+    "share_offer_bulbs": [
+      "{n} ampoule",
+      "{n} ampoules"
+    ],
+    "share_minutes_left": [
+      "Encore {n} minute",
+      "Encore {n} minutes"
+    ],
+    "share_send_n": [
+      "Envoyer mon ampoule",
+      "Envoyer mes {n} ampoules"
+    ],
+    "share_added": [
+      "{n} ampoule ajoutée",
+      "{n} ampoules ajoutées"
+    ],
+    "share_updated": [
+      "{n} mise à jour",
+      "{n} mises à jour"
+    ],
+    "share_updated_only": [
+      "{n} ampoule mise à jour",
+      "{n} ampoules mises à jour"
     ]
   }
 }

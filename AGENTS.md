@@ -39,7 +39,7 @@ cargo audit
 A development build started with `LUEUR_DATA_DIR` never touches your
 settings and skips the single-instance lock, so it runs beside the
 installed Lueur. `LUEUR_START_VIEW` (`lighting`, `room`, `bulbs`,
-`settings`) opens it on a page, and on Windows `scripts/dev/snap.ps1` saves
+`share`, `settings`) opens it on a page, and on Windows `scripts/dev/snap.ps1` saves
 a picture of its window; see *Develop* in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

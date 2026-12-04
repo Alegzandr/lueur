@@ -52,6 +52,7 @@ lueur/
 │   ├─ secrets.rs         Credentials kept from the UI and from exports
 │   ├─ identity.rs        Paired bridges heard where nothing vouches for them
 │   ├─ peers.rs           Talks with other computers running Lueur (LAN)
+│   ├─ share.rs           Sends one's bulbs to another computer (Share page)
 │   ├─ vault.rs           Credentials sealed on disk, the key in the OS keyring
 │   ├─ autostart.rs       Launch at login, the same entry the Tauri plugin wrote
 │   ├─ error.rs           Errors sent as codes the UI words in its language
@@ -330,6 +331,25 @@ would show both streams at once. Two things keep them apart.
 - Announcements are not authenticated: a forged one can make a light wait
   or stop its effect, and change the state recorded for it, never drive a
   bulb; the user's next change wins.
+- **Sending bulbs** (`share.rs`, the Share page). The same thread and port
+  carry it, as JSON with a `share` field instead of `lueur`, so a share
+  message and an announcement are never read as each other
+  (`{"share":1,"id":…,"say":"visible"|"hidden"|"offer"|"answer",…}`). A
+  computer made visible broadcasts `visible` every second for up to 10 min
+  and `hidden` once when it stops (or quits); the others list it until
+  then, or 3.5 s after its last beat. An `offer` (a random `gift` id, the
+  sender's name, at most 64 bulbs: device id, address, port, model, the
+  light's name and family, never a credential or anything of the room)
+  goes to the address the receiver beats from, again every second until an
+  `answer` comes back or 60 s pass. The receiver only takes it while
+  visible, for its own instance id, from a private address, with every bulb
+  at a private address; it cleans the names, blanks credentials again and
+  keeps it 2 min for the user. It answers every copy of an offer already
+  decided, so a lost answer is sent again, and hides once it accepts. The
+  window adds the accepted bulbs to its config; Hue, Nanoleaf and Smart
+  Life bulbs need pairing or importing on the receiver before they light.
+  Nothing is authenticated here either: a forged offer only shows bulbs the
+  user may refuse.
 - **Eviction** (`yeelight/connection.rs`). A reconnecting Yeelight first
   asks the bulb whether it is in music mode (`get_prop music_on`, asked
   again for most of a second, so a channel this instance just closed is not
@@ -423,7 +443,7 @@ only brings the running Lueur's window up, the Tauri versions' included.
 Two more variables work in development builds only:
 
 - `LUEUR_START_VIEW` opens the window on a page: `lighting`, `room`,
-  `bulbs` or `settings`.
+  `bulbs`, `share` or `settings`.
 - `LUEUR_SPLASH_DEMO` shows the startup splash going through a pretend
   update. It downloads and installs nothing.
 
