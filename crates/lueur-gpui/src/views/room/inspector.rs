@@ -432,9 +432,12 @@ impl RoomPage {
                 .justify_center()
                 .rounded_full()
                 .when(on, |d| d.border_2().border_color(theme.select))
+                // Inside the 2 px ring the swatch has 26 px: 22 leaves the
+                // same whole 2 px all round. An odd size would leave half a
+                // pixel, which rounding puts on one side, off centre.
                 .child(
                     div()
-                        .size(px(if on { 21.0 } else { 24.0 }))
+                        .size(px(if on { 22.0 } else { 24.0 }))
                         .rounded_full()
                         .bg(color)
                         .border_1()
