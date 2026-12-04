@@ -8,10 +8,7 @@
 //! timer, a bulb that dropped. What only one page needs lives in that page.
 
 use crate::i18n::{self, Lang};
-use crate::theme::Theme;
-use gpui::{
-    App, AppContext, Context, Entity, Global, SharedString, Task, Window, WindowAppearance,
-};
+use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task, Window};
 use lueur_core::config::AppConfig;
 use lueur_shell::error::{AppError, AppResult};
 use lueur_shell::identity::Unverified;
@@ -258,13 +255,10 @@ impl Lueur {
     /// Change the config and save it a moment later, so a dragged slider
     /// saves once it rests. A running effect picks up what it can live.
     pub fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut AppConfig)) {
-        let (lang, appearance) = (self.lang(), self.config.interface.appearance);
+        let lang = self.lang();
         change(&mut self.config);
         if self.lang() != lang {
             apply_language(self.lang(), &self.shell, cx);
-        }
-        if self.config.interface.appearance != appearance {
-            apply_theme(self.config.interface.appearance, cx);
         }
         cx.notify();
         // Replacing the task drops, and so cancels, the save it supersedes.
@@ -480,16 +474,12 @@ impl Lueur {
         );
     }
 
-    /// Take a config the shell sent back, and follow its language and
-    /// appearance.
+    /// Take a config the shell sent back, and follow its language.
     pub fn set_config(&mut self, config: AppConfig, cx: &mut Context<Self>) {
-        let (lang, appearance) = (self.lang(), self.config.interface.appearance);
+        let lang = self.lang();
         self.config = config;
         if self.lang() != lang {
             apply_language(self.lang(), &self.shell, cx);
-        }
-        if self.config.interface.appearance != appearance {
-            apply_theme(self.config.interface.appearance, cx);
         }
         cx.notify();
     }
@@ -597,12 +587,5 @@ pub fn apply_language(lang: Lang, shell: &Arc<Shell>, cx: &mut App) {
         }
     })
     .detach();
-    cx.refresh_windows();
-}
-
-/// Show the appearance the settings force, or the system's.
-pub fn apply_theme(appearance: lueur_core::config::Appearance, cx: &mut App) {
-    let system: WindowAppearance = cx.window_appearance();
-    cx.set_global(Theme::resolve(appearance, system));
     cx.refresh_windows();
 }

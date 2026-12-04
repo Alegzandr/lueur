@@ -139,16 +139,6 @@ impl Default for BehaviorSettings {
     }
 }
 
-/// Colour scheme of the window. `System` follows the OS setting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
 /// Interface language. `System` follows the OS locale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -160,10 +150,13 @@ pub enum Language {
 }
 
 /// Preferences for the desktop shell that do not affect the light.
+///
+/// Older versions also kept an `appearance` (light, dark or the system's);
+/// the window is only dark now, so the field is ignored when read and no
+/// longer written. A version that still has it reads its absence as
+/// "follow the system".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct InterfaceSettings {
-    #[serde(default)]
-    pub appearance: Appearance,
     #[serde(default)]
     pub language: Language,
     /// The user has arranged the room plan at least once. Until then the
@@ -445,7 +438,7 @@ mod tests {
         assert_eq!(cfg.capture, CaptureSettings::default());
         assert_eq!(cfg.behavior, BehaviorSettings::default());
         assert_eq!(cfg.transition, TransitionSettings::default());
-        assert_eq!(cfg.interface.appearance, Appearance::System);
+        assert_eq!(cfg.interface, InterfaceSettings::default());
         assert!(cfg.scenes.is_empty());
     }
 
@@ -458,13 +451,14 @@ mod tests {
     }
 
     #[test]
-    fn appearance_serialises_lowercase() {
-        let json = r#"{ "version": 1, "interface": { "appearance": "dark" } }"#;
+    fn an_old_appearance_is_read_and_dropped() {
+        // Configs saved while the window had a light theme still load, and
+        // the setting is not written back.
+        let json = r#"{ "version": 1, "interface": { "appearance": "light", "language": "fr" } }"#;
         let cfg = AppConfig::from_json(json).unwrap();
-        assert_eq!(cfg.interface.appearance, Appearance::Dark);
-        assert!(cfg.to_json().unwrap().contains("\"dark\""));
-        assert_eq!(cfg.interface.language, Language::System);
+        assert_eq!(cfg.interface.language, Language::Fr);
         assert!(!cfg.interface.room_arranged);
+        assert!(!cfg.to_json().unwrap().contains("appearance"));
     }
 
     #[test]

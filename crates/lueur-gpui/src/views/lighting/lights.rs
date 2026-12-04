@@ -241,7 +241,7 @@ impl LightingPage {
                             .border_color(theme.separator)
                     }
                 })
-                .children(light_wash(&room, &id, theme))
+                .children(light_wash(&room, &id))
                 .child(light_dot(&room, &id, 28.0, false, theme))
                 .child(text)
                 .child(action);

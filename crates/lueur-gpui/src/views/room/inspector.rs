@@ -520,9 +520,9 @@ impl RoomPage {
                         div()
                             .size(px(10.0))
                             .rounded(px(2.0))
-                            .bg(PlanColors::of(theme).floor)
+                            .bg(PlanColors::default().floor)
                             .border_1()
-                            .border_color(PlanColors::of(theme).wall),
+                            .border_color(PlanColors::default().wall),
                     ),
             )
             .child(

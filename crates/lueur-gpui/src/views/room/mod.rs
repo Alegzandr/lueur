@@ -962,7 +962,7 @@ fn corner_name(walls: &[Vec2], i: usize, cx: &App) -> String {
 impl Render for RoomPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *theme(cx);
-        let colors = PlanColors::of(&theme);
+        let colors = PlanColors::default();
         self.sync_fields(window, cx);
         self.apply_pending_focus(window, cx);
         let now = self.now(cx);

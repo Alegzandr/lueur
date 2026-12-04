@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, Role, SharedString, Window, div,
     prelude::*, px,
 };
-use lueur_core::config::{AppConfig, Appearance, AudioSource, Language};
+use lueur_core::config::{AppConfig, AudioSource, Language};
 use lueur_shell::audio::AudioSources;
 use lueur_shell::capture::MonitorInfo;
 use lueur_shell::service;
@@ -324,26 +324,6 @@ impl SettingsPage {
                 ],
                 theme,
                 move |v, _, cx| lueur.update(cx, |l, cx| l.edit(cx, |x| x.interface.language = v)),
-            ),
-        ));
-
-        let lueur = self.lueur.clone();
-        rows.push((
-            t(cx, "appearance"),
-            None,
-            ui::segmented(
-                "appearance",
-                t(cx, "appearance"),
-                Some(&c.interface.appearance),
-                vec![
-                    choice(Appearance::System, t(cx, "automatic")),
-                    choice(Appearance::Light, t(cx, "theme_light")),
-                    choice(Appearance::Dark, t(cx, "theme_dark")),
-                ],
-                theme,
-                move |v, _, cx| {
-                    lueur.update(cx, |l, cx| l.edit(cx, |x| x.interface.appearance = v))
-                },
             ),
         ));
 

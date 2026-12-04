@@ -130,13 +130,13 @@ pub fn run(started: Started, cx: &mut App) {
 
     let lueur = cx.new(|cx| Lueur::new(Arc::clone(&shell), cx));
     cx.set_global(Model(lueur.clone()));
-    let (lang, appearance, behavior) = {
+    let (lang, behavior) = {
         let l = lueur.read(cx);
-        (l.lang(), l.config.interface.appearance, l.config.behavior)
+        (l.lang(), l.config.behavior)
     };
     cx.set_global::<Lang>(lang);
     state::apply_language(lang, &shell, cx);
-    cx.set_global(Theme::resolve(appearance, cx.window_appearance()));
+    cx.set_global(Theme::dark());
 
     // However Lueur quits, the bulbs are handed back, and the lock is let
     // go so a restart into an update can take over at once.

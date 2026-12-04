@@ -74,13 +74,6 @@ impl MainWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lueur = model(cx);
         cx.observe(&lueur, |_, _, cx| cx.notify()).detach();
-        // The OS switched light or dark: follow it, unless the settings
-        // force one.
-        cx.observe_window_appearance(window, |this, _, cx| {
-            let appearance = this.lueur.read(cx).config.interface.appearance;
-            crate::state::apply_theme(appearance, cx);
-        })
-        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let pages = Pages::new(window, cx);

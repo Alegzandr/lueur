@@ -84,7 +84,7 @@ Several things together, the first one leading:
   yet: there, closing the window quits.
 - No web view and nothing fetched to draw the window: the font, the icons
   and the photographs are built into the executable.
-- Light and dark appearance, chosen in Settings.
+- One dark appearance, made for the dim room Lueur is used in.
 - Undo for removing a light and undo/redo on the room plan; a change to the
   room while effects play restarts them on it once it rests, with nothing to
   confirm.
@@ -112,7 +112,7 @@ Several things together, the first one leading:
 
 ## Evidence on Hand
 
-- Screenshots of every page in light and dark: `docs/screenshots/`.
+- Screenshots of every page: `docs/screenshots/`.
 - The README's full feature, privacy and anti-cheat explanations.
 - No testimonials, user counts, press, benchmarks or latency figures exist;
   do not invent any.

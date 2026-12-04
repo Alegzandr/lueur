@@ -61,10 +61,9 @@ CI runs all of the checks above; a change is done when they pass.
 - **Two languages.** Every user-facing string goes in `locales/en.json` and
   `locales/fr.json`, under the same key, with the same standing. Brand
   names don't translate.
-- **Both themes.** Any new design token is defined in both `Theme::light()`
-  and `Theme::dark()` in `crates/lueur-gpui/src/theme.rs`; the system, or
-  the appearance forced in Settings, picks between them. The room plan's
-  own colours follow the same rule in
+- **One theme.** The window is only dark; there is no light theme and no
+  appearance setting. Any new design token goes in `Theme::dark()` in
+  `crates/lueur-gpui/src/theme.rs`, and a new colour of the room plan in
   `crates/lueur-gpui/src/views/room/colors.rs`.
 
 ## Interface and design

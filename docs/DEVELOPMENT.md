@@ -71,7 +71,7 @@ lueur/
 │   ├─ update.rs          Startup splash and the hourly check, over lueur_shell::update
 │   ├─ state.rs           What the window shows, the actions every page shares
 │   ├─ host.rs            The shell's events, carried to the window's thread
-│   ├─ theme.rs           Design tokens in OKLCH, light and dark
+│   ├─ theme.rs           Design tokens in OKLCH, one dark theme
 │   ├─ i18n.rs            The strings of locales/, by key, in the current language
 │   ├─ ui/                Shared controls (button, switch, slider, segmented,
 │   │                     select, text field, row)

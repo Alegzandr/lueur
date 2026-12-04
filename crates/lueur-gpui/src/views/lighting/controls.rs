@@ -174,7 +174,7 @@ pub fn light_dot(room: &Room, id: &str, diameter: f32, edge: bool, theme: &Theme
 /// The light a lit bulb casts on its own card: a wash of its real colour,
 /// strongest behind the disc and gone three quarters across, deeper as
 /// it brightens. None while it is off. Laid over the card, under its content.
-pub fn light_wash(room: &Room, id: &str, theme: &Theme) -> Option<Div> {
+pub fn light_wash(room: &Room, id: &str) -> Option<Div> {
     if !room.bound(id) || !room.on(id) {
         return None;
     }
@@ -184,8 +184,7 @@ pub fn light_wash(room: &Room, id: &str, theme: &Theme) -> Option<Div> {
         let s = room.state(id);
         (tint_rgb(s.tint), (30.0 + 0.7 * f32::from(s.bright)) / 100.0)
     };
-    // A dark room shows a lamp's spill more than a lit one.
-    let alpha = if theme.dark { 0.32 } else { 0.24 } * strength;
+    let alpha = 0.32 * strength;
     Some(
         div()
             .absolute()
@@ -203,25 +202,14 @@ pub fn light_wash(room: &Room, id: &str, theme: &Theme) -> Option<Div> {
 
 /// The mark of a screen zone: its colour with its letter on it, so the zone
 /// reads without telling colours apart.
-pub fn zone_badge(
-    edge: lueur_core::geometry::ScreenEdge,
-    letter: SharedString,
-    theme: &Theme,
-) -> Div {
+pub fn zone_badge(edge: lueur_core::geometry::ScreenEdge, letter: SharedString) -> Div {
     use lueur_core::geometry::ScreenEdge;
-    let c = match (edge, theme.dark) {
-        (ScreenEdge::Left, false) => oklch(0.42, 0.14, 262.0, 1.0),
-        (ScreenEdge::Center, false) => oklch(0.51, 0.1, 175.0, 1.0),
-        (ScreenEdge::Right, false) => oklch(0.625, 0.145, 58.0, 1.0),
-        (ScreenEdge::Left, true) => oklch(0.64, 0.13, 252.0, 1.0),
-        (ScreenEdge::Center, true) => oklch(0.74, 0.12, 175.0, 1.0),
-        (ScreenEdge::Right, true) => oklch(0.87, 0.13, 80.0, 1.0),
+    let c = match edge {
+        ScreenEdge::Left => oklch(0.64, 0.13, 252.0, 1.0),
+        ScreenEdge::Center => oklch(0.74, 0.12, 175.0, 1.0),
+        ScreenEdge::Right => oklch(0.87, 0.13, 80.0, 1.0),
     };
-    let ink = if theme.dark {
-        oklch(0.2, 0.0, 0.0, 1.0)
-    } else {
-        oklch(1.0, 0.0, 0.0, 1.0)
-    };
+    let ink = oklch(0.2, 0.0, 0.0, 1.0);
     div()
         .flex_none()
         .size(px(15.0))

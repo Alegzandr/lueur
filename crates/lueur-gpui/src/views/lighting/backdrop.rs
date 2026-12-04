@@ -14,9 +14,9 @@ use super::model::{Doing, Look, Room, kelvin_rgb, seen_from, tint_rgb};
 use crate::state::{Lueur, View};
 use crate::theme::{Theme, theme};
 use gpui::{
-    Animation, AnimationExt, Bounds, BoxShadow, Context, Corners, Entity, Hsla, IntoElement,
-    Render, RenderImage, Rgba, Task, Window, div, ease_in_out, linear_color_stop, linear_gradient,
-    point, prelude::*, px, size,
+    Animation, AnimationExt, Bounds, Context, Corners, Entity, Hsla, IntoElement, Render,
+    RenderImage, Rgba, Task, Window, div, ease_in_out, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
 };
 use lueur_shell::runner::Glow;
 use lueur_shell::service;
@@ -46,8 +46,8 @@ pub struct GlowBackdrop {
     /// pools and asks for the next one. Once they rest, nothing is drawn
     /// until the lights change again.
     animating: bool,
-    /// The glow as last worked out, and for which page size and theme.
-    image: Option<(Arc<RenderImage>, (f32, f32), bool)>,
+    /// The glow as last worked out, and for which page size.
+    image: Option<(Arc<RenderImage>, (f32, f32))>,
     /// Glow images replaced since the last paint, to free on the GPU.
     stale: Rc<std::cell::RefCell<Vec<Arc<RenderImage>>>>,
     /// The dither laid over the glow (see `glow::noise`).
@@ -228,9 +228,8 @@ impl Render for GlowBackdrop {
                 self.animating = false;
             }
         }
-        let theme = *theme(cx);
-        // Stronger and purer on paper, softer at night (`--backdrop`).
-        let (strength, saturation) = if theme.dark { (0.7, 1.15) } else { (0.6, 1.5) };
+        // Soft, as a room at night (`--backdrop`).
+        let (strength, saturation) = (0.7, 1.15);
         let (w, h) = if self.size.0 > 0.0 {
             self.size
         } else {
@@ -253,12 +252,9 @@ impl Render for GlowBackdrop {
         )
         .absolute()
         .size_full();
-        // Worked out again only when something moved, the page changed size
-        // or the theme changed; otherwise the last glow is drawn as it was.
-        let fresh = self
-            .image
-            .as_ref()
-            .is_some_and(|(_, at, dark)| *at == (w, h) && *dark == theme.dark);
+        // Worked out again only when something moved or the page changed size;
+        // otherwise the last glow is drawn as it was.
+        let fresh = self.image.as_ref().is_some_and(|(_, at)| *at == (w, h));
         if self.animating || !fresh {
             let pools: Vec<glow::Pool> = self
                 .shown
@@ -279,12 +275,12 @@ impl Render for GlowBackdrop {
                 saturation,
             );
             if let Some(image) = bgra_image(tw, th, pixels)
-                && let Some((old, _, _)) = self.image.replace((image, (w, h), theme.dark))
+                && let Some((old, _)) = self.image.replace((image, (w, h)))
             {
                 self.stale.borrow_mut().push(old);
             }
         }
-        let glow_image = self.image.as_ref().map(|(i, _, _)| i.clone());
+        let glow_image = self.image.as_ref().map(|(i, _)| i.clone());
         // Where light reaches, the only place the dither goes: the rest of
         // the page stays perfectly plain.
         let lit: Vec<(f32, f32, f32)> = self
@@ -469,27 +465,18 @@ impl Render for RoomBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme: Theme = *theme(cx);
         let height = (f32::from(window.viewport_size().height) * 0.62).min(560.0);
-        // At night the room in the dark, a little out of focus; on paper,
-        // blurred until no furniture is left and lifted to a high key.
-        let (opacity, blur) = if theme.dark {
-            (0.62, 6.0)
-        } else {
-            (0.85, 40.0)
-        };
+        // The room in the dark, a little out of focus.
+        let (opacity, blur) = (0.62, 6.0);
         let n = self.layers.len();
         let layers = self.layers.iter().enumerate().map(|(i, layer)| {
-            let picture = blurred(layer.look.picture, blur)
-                .when_some(layer.look.tint, |d, c| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(colour(c.map(f32::from), 0.45)),
-                    )
-                })
-                .when(!theme.dark, |d| {
-                    d.child(div().absolute().inset_0().bg(theme.bg.opacity(0.55)))
-                });
+            let picture = blurred(layer.look.picture, blur).when_some(layer.look.tint, |d, c| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(colour(c.map(f32::from), 0.45)),
+                )
+            });
             if i + 1 == n && n > 1 {
                 picture
                     .with_animation(
@@ -511,23 +498,6 @@ impl Render for RoomBackdrop {
             .h(px(height))
             .overflow_hidden()
             .child(div().absolute().inset_0().opacity(opacity).children(layers))
-            // On paper the dark screen in the middle would only grey the
-            // ground: a soft patch of the ground covers it.
-            .when(!theme.dark, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(height * 0.05))
-                        .left(gpui::relative(0.38))
-                        .w(gpui::relative(0.24))
-                        .h(px(height * 0.35))
-                        .rounded_full()
-                        .shadow(vec![
-                            BoxShadow::new(px(0.0), px(0.0), bg.opacity(0.75))
-                                .blur_radius(px(height * 0.3)),
-                        ]),
-                )
-            })
             // Gone by the time the cards gather: the page's own ground below.
             // A veil from the very top, so the title and the small text over
             // the photograph's brightest part keep their contrast.

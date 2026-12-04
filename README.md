@@ -16,10 +16,7 @@ window or the tray.
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/room-light.png">
-  <img src="docs/screenshots/room-dark.png" width="820" alt="Lueur's room plan: a screen, the seat facing it, two lights behind the screen and a floor lamp across the room, each glowing with the part of the picture it mirrors.">
-</picture>
+<img src="docs/screenshots/room-dark.png" width="820" alt="Lueur's room plan: a screen, the seat facing it, two lights behind the screen and a floor lamp across the room, each glowing with the part of the picture it mirrors.">
 
 </div>
 
@@ -77,38 +74,26 @@ date.
 <table>
   <tr>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lighting-light.png">
-        <img src="docs/screenshots/lighting-dark.png" alt="The Lighting page: every light as a card with what it does and its own switch, the saved scenes, which fold away, and beside them the settings of the whole room or of one light: the modes, still and animated, each a photograph of the same room in its light, and their brightness.">
-      </picture>
+      <img src="docs/screenshots/lighting-dark.png" alt="The Lighting page: every light as a card with what it does and its own switch, the saved scenes, which fold away, and beside them the settings of the whole room or of one light: the modes, still and animated, each a photograph of the same room in its light, and their brightness.">
       <p><b>Lighting</b>: switch each light, give the whole room or one
       light a mode and a brightness, or bring back a scene you saved.</p>
     </td>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/room-light.png">
-        <img src="docs/screenshots/room-dark.png" alt="The Room page: a floor plan with the screen, the seat and the lights.">
-      </picture>
+      <img src="docs/screenshots/room-dark.png" alt="The Room page: a floor plan with the screen, the seat and the lights.">
       <p><b>Room</b>: a floor plan you draw on. Drag the lights, the corners
       and the screen; the glows show what each light will mirror.</p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bulbs-light.png">
-        <img src="docs/screenshots/bulbs-dark.png" alt="The Bulbs page: two bulbs found on the network, and the lights in the room, each lit card in its own light.">
-      </picture>
+      <img src="docs/screenshots/bulbs-dark.png" alt="The Bulbs page: two bulbs found on the network, and the lights in the room, each lit card in its own light.">
       <p><b>Bulbs</b>: Lueur finds the bulbs on your network. Identify one
       to see which is which, then give it a place in the room.</p>
     </td>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.png">
-        <img src="docs/screenshots/settings-dark.png" alt="The Settings page: following fullscreen games and videos, the screen, the music's sound source, language, appearance and startup.">
-      </picture>
+      <img src="docs/screenshots/settings-dark.png" alt="The Settings page: following fullscreen games and videos, the screen, the music's sound source, language and startup.">
       <p><b>Settings</b>: following fullscreen games, the sound the music
-      follows, English or French, light or dark, and start at login.</p>
+      follows, English or French, and start at login.</p>
     </td>
   </tr>
 </table>

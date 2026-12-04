@@ -467,7 +467,7 @@ impl LightingPage {
                                 .whitespace_nowrap()
                                 .text_size(px(size::T_MD))
                                 .text_color(theme.text_2)
-                                .child(zone_badge(mapping.edge, letter, theme))
+                                .child(zone_badge(mapping.edge, letter))
                                 .child(what)
                                 .children(hdr),
                         )

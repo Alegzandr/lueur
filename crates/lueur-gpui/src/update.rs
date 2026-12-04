@@ -188,12 +188,12 @@ fn show(splash: Option<WindowHandle<Splash>>, progress: Progress, cx: &mut Async
     }
 }
 
-/// The splash follows the language and appearance the settings force, or
-/// the system's, as the main window does.
+/// The splash follows the language the settings force, or the system's, as
+/// the main window does.
 fn open_splash(shell: &Shell, cx: &mut App) -> Option<WindowHandle<Splash>> {
     let interface = shell.lock_config().map(|c| c.interface).unwrap_or_default();
     let lang = Lang::resolve(interface.language);
-    let theme = Theme::resolve(interface.appearance, cx.window_appearance());
+    let theme = Theme::dark();
     let bounds = Bounds::centered(None, gpui::size(px(300.0), px(110.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -333,7 +333,7 @@ mod tests {
         for lang in [Lang::En, Lang::Fr] {
             let mut splash = Splash {
                 lang,
-                theme: Theme::light(),
+                theme: Theme::dark(),
                 progress: Progress::default(),
             };
             for (stage, percent) in [

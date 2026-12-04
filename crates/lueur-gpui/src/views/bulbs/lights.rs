@@ -139,7 +139,7 @@ impl BulbsPage {
         let l = self.lueur.read(cx);
         let binding = l.config.binding_for(&id).cloned();
         let dot = light_dot(l, &id, 28.0, &theme);
-        let wash = crate::views::lighting::light_wash(l, &id, &theme);
+        let wash = crate::views::lighting::light_wash(l, &id);
         // Addresses only show to tell apart two bulbs described alike.
         let meta = match &binding {
             Some(b) => {

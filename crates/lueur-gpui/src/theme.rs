@@ -1,12 +1,11 @@
-//! The design tokens (see DESIGN.md), for the light and the dark theme.
+//! The design tokens (see DESIGN.md). Lueur has one theme, a dark one.
 //!
 //! The values are written in OKLCH, as the stylesheet of the Tauri versions
 //! wrote them, and turned into sRGB the way a browser does, so the colours
 //! did not change with the move to GPUI. Amber only ever means light; what a
 //! choice applies to is neutral ink (`select`).
 
-use gpui::{App, Global, Hsla, Rgba, WindowAppearance};
-use lueur_core::config::Appearance;
+use gpui::{App, Global, Hsla, Rgba};
 
 /// An `oklch(l c h / a)` colour, as the stylesheet writes it.
 pub fn oklch(l: f32, c: f32, h: f32, a: f32) -> Hsla {
@@ -43,10 +42,9 @@ fn grey(l: f32, a: f32) -> Hsla {
     oklch(l, 0.0, 0.0, a)
 }
 
-/// The colours of one appearance.
+/// The colours of the window.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
-    pub dark: bool,
     pub bg: Hsla,
     pub sidebar: Hsla,
     pub surface: Hsla,
@@ -81,44 +79,8 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn light() -> Self {
-        Theme {
-            dark: false,
-            bg: grey(0.972, 1.0),
-            sidebar: grey(0.948, 1.0),
-            surface: grey(1.0, 1.0),
-            surface_2: grey(0.962, 1.0),
-            surface_hover: grey(0.935, 1.0),
-            sunken: grey(0.955, 1.0),
-            line: grey(0.9, 1.0),
-            line_strong: grey(0.83, 1.0),
-            text: grey(0.19, 1.0),
-            text_2: grey(0.4, 1.0),
-            text_3: grey(0.49, 1.0),
-            ink: grey(0.27, 1.0),
-            ink_hover: grey(0.21, 1.0),
-            on_ink: grey(0.99, 1.0),
-            glow: oklch(0.76, 0.15, 70.0, 1.0),
-            glow_text: oklch(0.52, 0.12, 62.0, 1.0),
-            glow_soft: oklch(0.76, 0.15, 70.0, 0.16),
-            active: oklch(0.58, 0.13, 62.0, 1.0),
-            active_text: oklch(0.5, 0.12, 60.0, 1.0),
-            active_soft: oklch(0.76, 0.15, 70.0, 0.16),
-            select: grey(0.34, 1.0),
-            ok: oklch(0.58, 0.14, 150.0, 1.0),
-            danger: oklch(0.55, 0.19, 27.0, 1.0),
-            danger_soft: oklch(0.55, 0.19, 27.0, 0.1),
-            material: grey(1.0, 0.7),
-            material_hover: grey(1.0, 0.86),
-            separator: grey(0.0, 0.075),
-            focus: oklch(0.6, 0.13, 64.0, 1.0),
-            control_line: grey(0.62, 1.0),
-        }
-    }
-
     pub fn dark() -> Self {
         Theme {
-            dark: true,
             bg: grey(0.205, 1.0),
             sidebar: grey(0.18, 1.0),
             surface: grey(0.24, 1.0),
@@ -149,19 +111,6 @@ impl Theme {
             focus: oklch(0.8, 0.14, 72.0, 1.0),
             control_line: grey(0.54, 1.0),
         }
-    }
-
-    /// The theme the settings force, or the system's.
-    pub fn resolve(appearance: Appearance, system: WindowAppearance) -> Self {
-        let dark = match appearance {
-            Appearance::Light => false,
-            Appearance::Dark => true,
-            Appearance::System => matches!(
-                system,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
-        };
-        if dark { Theme::dark() } else { Theme::light() }
     }
 }
 
@@ -205,19 +154,10 @@ mod tests {
     fn oklch_matches_the_browser() {
         assert_eq!(rgb(grey(1.0, 1.0)), [255, 255, 255]);
         assert_eq!(rgb(grey(0.0, 1.0)), [0, 0, 0]);
-        // oklch(0.9 0 0) is #dedede, the hairline titlebar.rs paints.
-        assert_eq!(rgb(grey(0.9, 1.0)), [0xde, 0xde, 0xde]);
-        // oklch(0.31 0 0) is #303030, its dark counterpart.
+        // oklch(0.31 0 0) is #303030, the hairline titlebar.rs paints.
         assert_eq!(rgb(grey(0.31, 1.0)), [0x30, 0x30, 0x30]);
         // An amber: red over green over blue, as the eye expects.
         let [r, g, b] = rgb(oklch(0.76, 0.15, 70.0, 1.0));
         assert!(r > g && g > b, "{r} {g} {b}");
-    }
-
-    #[test]
-    fn a_forced_appearance_wins_over_the_system() {
-        assert!(Theme::resolve(Appearance::Dark, WindowAppearance::Light).dark);
-        assert!(!Theme::resolve(Appearance::Light, WindowAppearance::Dark).dark);
-        assert!(Theme::resolve(Appearance::System, WindowAppearance::VibrantDark).dark);
     }
 }
