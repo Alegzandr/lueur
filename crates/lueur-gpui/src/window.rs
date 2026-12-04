@@ -12,15 +12,61 @@ use crate::ui::{self, SmoothScrollY};
 use crate::views::Pages;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role,
-    SharedString, Window, WindowControlArea, div, img, prelude::*, px,
+    SharedString, StyleRefinement, Window, WindowControlArea, div, img, prelude::*, px,
 };
 
 pub struct MainWindow {
     lueur: Entity<Lueur>,
     pages: Pages,
     focus: FocusHandle,
-    /// The page column's scroll, kept from one frame to the next.
+    column: Entity<PageColumn>,
+}
+
+/// The scrolling column that shows the current page, an entity of its own so
+/// that GPUI can draw it again from the last frame. While an effect plays, the
+/// glow behind Lighting asks for a frame each time the screen refreshes, and
+/// every view around it is built again with it: without the cache that was
+/// the whole page, laid out anew up to 240 times a second. The column is
+/// still drawn afresh whenever it, its page or the app's state changes.
+struct PageColumn {
+    lueur: Entity<Lueur>,
+    pages: Pages,
+    /// The column's scroll, kept from one frame to the next.
     scroll: ui::SmoothScroll,
+}
+
+impl PageColumn {
+    fn new(pages: Pages, cx: &mut Context<Self>) -> Self {
+        let lueur = model(cx);
+        cx.observe(&lueur, |_, _, cx| cx.notify()).detach();
+        PageColumn {
+            lueur,
+            pages,
+            scroll: ui::SmoothScroll::default(),
+        }
+    }
+
+    fn page(&self, cx: &App) -> AnyElement {
+        match self.lueur.read(cx).view {
+            View::Lighting => self.pages.lighting.clone().into_any_element(),
+            View::Room => self.pages.room.clone().into_any_element(),
+            View::Bulbs => self.pages.bulbs.clone().into_any_element(),
+            View::Settings => self.pages.settings.clone().into_any_element(),
+        }
+    }
+}
+
+impl Render for PageColumn {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("page")
+            .size_full()
+            .smooth_scroll_y(&self.scroll)
+            .px(px(size::S6 + size::S2))
+            .pt(px(size::S3))
+            .pb(px(size::S6))
+            .child(self.page(cx))
+    }
 }
 
 impl MainWindow {
@@ -36,11 +82,13 @@ impl MainWindow {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let pages = Pages::new(window, cx);
+        let column = cx.new(|cx| PageColumn::new(pages.clone(), cx));
         MainWindow {
             lueur,
-            pages: Pages::new(window, cx),
+            pages,
             focus,
-            scroll: ui::SmoothScroll::default(),
+            column,
         }
     }
 
@@ -194,12 +242,18 @@ impl MainWindow {
         )
     }
 
-    fn page(&self, cx: &App) -> AnyElement {
-        match self.lueur.read(cx).view {
-            View::Lighting => self.pages.lighting.clone().into_any_element(),
-            View::Room => self.pages.room.clone().into_any_element(),
-            View::Bulbs => self.pages.bulbs.clone().into_any_element(),
-            View::Settings => self.pages.settings.clone().into_any_element(),
+    /// The page column, from the last frame's cache when nothing in it
+    /// changed. Not while assistive technology listens: GPUI builds what it
+    /// tells it afresh each frame, from the views it draws, and a cached
+    /// column would leave the page out of it.
+    fn column(&self, window: &Window) -> AnyElement {
+        if window.is_a11y_active() {
+            self.column.clone().into_any_element()
+        } else {
+            self.column
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
         }
     }
 
@@ -330,7 +384,7 @@ impl Render for MainWindow {
         let sidebar = self.sidebar(&theme, cx);
         let update = self.update_button(&theme, cx);
         let toasts = self.toasts(&theme, cx);
-        let page = self.page(cx);
+        let column = self.column(window);
         // Under the page, the glow of the lights behind Lighting, the
         // room's photograph behind the other pages.
         let backdrop = self.pages.lighting.read(cx).backdrop(cx);
@@ -379,16 +433,9 @@ impl Render for MainWindow {
                     .flex_col()
                     .child(backdrop)
                     .child(top)
-                    .child(
-                        div()
-                            .id("page")
-                            .flex_1()
-                            .smooth_scroll_y(&self.scroll)
-                            .px(px(size::S6 + size::S2))
-                            .pt(px(size::S3))
-                            .pb(px(size::S6))
-                            .child(page),
-                    ),
+                    // `min_h_0`: the column takes the height left under the
+                    // bar, never its page's, or nothing would scroll.
+                    .child(div().flex_1().min_h_0().w_full().child(column)),
             )
             .child(toasts)
     }

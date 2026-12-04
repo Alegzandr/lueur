@@ -697,15 +697,19 @@ impl Element for TextElement {
             window.paint_quad(selection)
         }
         let line = prepaint.line.take().unwrap();
-        line.paint(
+        // Drawing the glyphs fails when the GPU drops its device; the frame
+        // after that draws them again. GPUI's own text logs and goes on, and
+        // so does the field, rather than end the app over one frame.
+        if let Err(e) = line.paint(
             bounds.origin,
             window.line_height(),
             gpui::TextAlign::Left,
             None,
             window,
             cx,
-        )
-        .unwrap();
+        ) {
+            log::warn!("text field: cannot draw its text: {e}");
+        }
 
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()

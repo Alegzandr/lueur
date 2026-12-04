@@ -20,6 +20,7 @@ pub use room::RoomPage;
 pub use settings::SettingsPage;
 
 /// The pages, made once with the window.
+#[derive(Clone)]
 pub struct Pages {
     pub lighting: Entity<LightingPage>,
     pub room: Entity<RoomPage>,

@@ -324,6 +324,7 @@ pub fn init(data_dir: &Path) {
         return;
     }
     log::set_max_level(max);
+    log_panics();
     for part in rejected {
         log::warn!("{ENV}: ignored {part:?}");
     }
@@ -331,6 +332,20 @@ pub fn init(data_dir: &Path) {
         log::warn!("logs go to stderr only: cannot open the log file ({e})");
     }
     log::info!(version = env!("CARGO_PKG_VERSION"); "Lueur starting");
+}
+
+/// Write every panic to the log as well. A release build on Windows has no
+/// console, so without this a panic leaves no trace of where it happened.
+fn log_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        log::error!(
+            "panic on thread {}: {info}",
+            thread.name().unwrap_or("unnamed")
+        );
+        previous(info);
+    }));
 }
 
 /// The logs folder, created if need be.

@@ -212,9 +212,16 @@ impl Lueur {
     ) {
         let shell = Arc::clone(&self.shell);
         cx.spawn(async move |this, cx| {
+            // A command that panics comes back as an error: unwound out of
+            // the executor's thread it would end the app at once, bulbs not
+            // handed back, and the page would be left waiting on its
+            // "busy" or "pending" mark. The panic itself is in the log.
             let result = cx
                 .background_executor()
-                .spawn(async move { job(&shell) })
+                .spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&shell)))
+                        .unwrap_or_else(|_| Err(AppError::internal("a command panicked")))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 done(this, result, cx);
