@@ -95,8 +95,17 @@ pub fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
 pub(super) fn clean_blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let (ha, sa, va) = hsv(a);
     let (hb, sb, vb) = hsv(b);
-    let mut dh = (hb - ha + 180.0).rem_euclid(360.0) - 180.0;
-    let to_sickly = (SICKLY_HUE - ha).rem_euclid(360.0);
+    let dh = hue_step(ha, hb);
+    let t = t.clamp(0.0, 1.0);
+    from_hsv(ha + dh * t, sa + (sb - sa) * t, va + (vb - va) * t)
+}
+
+/// How far round the wheel, in degrees, from hue `a` to hue `b` the way
+/// [`clean_blend`] goes: the short way, unless that passes through the
+/// yellow-greens. Negative is backwards round the wheel.
+pub(super) fn hue_step(a: f32, b: f32) -> f32 {
+    let mut dh = (b - a + 180.0).rem_euclid(360.0) - 180.0;
+    let to_sickly = (SICKLY_HUE - a).rem_euclid(360.0);
     let crosses = if dh >= 0.0 {
         to_sickly < dh
     } else {
@@ -105,17 +114,93 @@ pub(super) fn clean_blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
     if crosses {
         dh -= 360.0 * dh.signum();
     }
-    let t = t.clamp(0.0, 1.0);
-    from_hsv(ha + dh * t, sa + (sb - sa) * t, va + (vb - va) * t)
+    dh
 }
 
-/// The colour at `pos` round a looping palette (1.0 = one colour further on),
-/// moving at an even pace: no colour holds, so nothing ever seems to stall.
+/// The colour at `pos` round a looping palette (1.0 = one colour further on,
+/// on average), moving at an even pace round the wheel and never stopping on
+/// a colour: each glide takes as long as its hue has to travel, and the
+/// curve flows through every colour of the palette instead of turning a
+/// corner there. A straight blend from colour to colour, each in the same
+/// time, crawled through the short glides and rushed the long ones, and the
+/// eye read every change of pace as a new colour arriving.
 pub(super) fn palette_at(colors: &[Rgb], pos: f32) -> Rgb {
-    let len = colors.len();
-    let pos = pos.rem_euclid(len as f32);
-    let i = (pos.floor() as usize).min(len - 1);
-    blend(colors[i], colors[(i + 1) % len], pos - pos.floor())
+    let n = colors.len();
+    let hsv: Vec<_> = colors.iter().map(|&c| hsv(c)).collect();
+    let step: Vec<[f32; 3]> = (0..n)
+        .map(|i| {
+            let ((ha, sa, va), (hb, sb, vb)) = (hsv[i], hsv[(i + 1) % n]);
+            [hue_step(ha, hb), sb - sa, vb - va]
+        })
+        .collect();
+    let way: Vec<f32> = step.iter().map(|s| s[0].abs().max(SHORTEST_WAY)).collect();
+    let total: f32 = way.iter().sum();
+    let mut at = pos.rem_euclid(n as f32) * total / n as f32;
+    let mut i = 0;
+    while i + 1 < n && at >= way[i] {
+        at -= way[i];
+        i += 1;
+    }
+    let glide = |j: usize| (step[j], way[j]);
+    let (prev, next) = ((i + n - 1) % n, (i + 1) % n);
+    curve(
+        hsv[i],
+        glide(i),
+        pace_through(glide(prev), glide(i)),
+        pace_through(glide(i), glide(next)),
+        at / way[i],
+    )
+}
+
+/// The least time, in degrees of hue, a glide between two colours is given:
+/// one that barely moves round the wheel still takes a moment, so the colour
+/// it reaches has time to be seen.
+pub(super) const SHORTEST_WAY: f32 = 15.0;
+
+/// A glide from one colour to the next: how far it goes in hue, saturation
+/// and value, and how long it takes, in any unit of time.
+pub(super) type Glide = ([f32; 3], f32);
+
+/// The pace through the colour between glide `a` and glide `b`, per unit of
+/// time: nil where the colour turns back round the wheel, and otherwise held
+/// near the slower of the two (their harmonic mean), so the curve never
+/// overshoots a colour and then has to stop to wait.
+pub(super) fn pace_through(a: Glide, b: Glide) -> [f32; 3] {
+    [0, 1, 2].map(|c| {
+        let (da, db) = (a.0[c] / a.1, b.0[c] / b.1);
+        if da * db > 0.0 {
+            2.0 * da * db / (da + db)
+        } else {
+            0.0
+        }
+    })
+}
+
+/// The colour `s` (0..=1) of the way along `glide` from `start` (hue,
+/// saturation, value), leaving at pace `m0` and arriving at pace `m1`: a
+/// cubic Hermite curve, so a colour leaves each point at the pace it arrived
+/// and the speed never changes with a jolt.
+pub(super) fn curve(
+    start: (f32, f32, f32),
+    glide: Glide,
+    m0: [f32; 3],
+    m1: [f32; 3],
+    s: f32,
+) -> Rgb {
+    let (step, secs) = glide;
+    let s = s.clamp(0.0, 1.0);
+    let (s2, s3) = (s * s, s * s * s);
+    let h10 = s3 - 2.0 * s2 + s;
+    let h01 = 3.0 * s2 - 2.0 * s3;
+    let h11 = s3 - s2;
+    let v: [f32; 3] =
+        std::array::from_fn(|c| h10 * secs * m0[c] + h01 * step[c] + h11 * secs * m1[c]);
+    let (h, sat, val) = start;
+    from_hsv(
+        h + v[0],
+        (sat + v[1]).clamp(0.0, 1.0),
+        (val + v[2]).clamp(0.0, 1.0),
+    )
 }
 
 /// The colour at `x` (0..=1) along a palette that does not loop.

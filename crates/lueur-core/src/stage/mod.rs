@@ -202,6 +202,14 @@ pub struct Stage {
     /// the bar matches `half_on`, the beat the snare lands on.
     half: bool,
     half_on: usize,
+    /// The colours the room rests in and is washed with, as shown: the
+    /// back colour, the hit colour and the other, gliding after
+    /// [`Stage::roles`] (and a breakdown's drift) rather than leaping when
+    /// the phrase, the harmony or the mood moves on. None before the first
+    /// frame. Kept twice, the second easing after the first (see
+    /// [`Stage::glide_colours`]). A strike still lands in the new colour at
+    /// once: that change is on the beat, and meant to be seen.
+    shown: Option<[[Rgb; 3]; 2]>,
 }
 
 impl Stage {
@@ -288,6 +296,7 @@ impl Stage {
             snares: [0.0; 4],
             half: false,
             half_on: 0,
+            shown: None,
         }
     }
 
@@ -470,6 +479,7 @@ impl Stage {
             }
         }
 
+        self.glide_colours(dt, felt);
         let outputs = self.light(settings);
         for (sharp, lamp) in self.sharp.iter_mut().zip(&self.lamps) {
             *sharp = lamp.sharp;

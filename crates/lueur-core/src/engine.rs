@@ -7,8 +7,8 @@
 
 use crate::bars::Bars;
 use crate::color::{
-    BulbOutput, ColorAccumulator, ColorSmoother, MAX_KELVIN, MIN_BRIGHT, MIN_KELVIN, Rgb, saturate,
-    saturation,
+    BulbOutput, ColorAccumulator, ColorSmoother, MAX_KELVIN, MIN_BRIGHT, MIN_KELVIN, Rgb,
+    full_chroma, saturate, saturation,
 };
 use crate::geometry::{LightMapping, SampleZone};
 use serde::{Deserialize, Serialize};
@@ -316,8 +316,13 @@ const WHITE_HOLD: f32 = 2.0 * MIRED_STEP;
 /// the brightest channel of the colour `next` was built from.
 ///
 /// The hold is measured from what the bulb shows, not from the previous
-/// frame, so a slow drift still arrives: in steps of the hold, which a bulb's
-/// fade turns into a glide.
+/// frame, and works like the play in a gear: noise inside it moves nothing,
+/// and a drift that reaches its edge pushes the bulb along with it, a little
+/// every frame. A slow fade in the film then glides on the bulb too. Letting
+/// the bulb wait for the whole hold and then jump to the picture's colour
+/// moved it in visible steps a few times a second, all the coarser in a dark
+/// scene, where the hold is widest. A change of more than twice the hold in
+/// one go is a cut, and goes through at once.
 fn hold(prev: Option<BulbOutput>, next: BulbOutput, peak: u8) -> BulbOutput {
     match (prev, next) {
         (Some(BulbOutput::Color { rgb: was, .. }), BulbOutput::Color { rgb, bright }) => {
@@ -327,22 +332,39 @@ fn hold(prev: Option<BulbOutput>, next: BulbOutput, peak: u8) -> BulbOutput {
                 .max(was.g.abs_diff(rgb.g))
                 .max(was.b.abs_diff(rgb.b));
             let noise = HUE_NOISE * 255.0 / f32::from(peak.max(1));
-            if f32::from(moved) < HUE_HOLD.max(noise) {
-                BulbOutput::Color { rgb: was, bright }
-            } else {
-                next
+            let play = HUE_HOLD.max(noise);
+            if f32::from(moved) >= 2.0 * play {
+                return next;
+            }
+            if f32::from(moved) < play {
+                return BulbOutput::Color { rgb: was, bright };
+            }
+            // Pushed along to just inside the hold, so every frame that
+            // reaches its edge moves the bulb at least a little.
+            let reach = play - 1.0;
+            let drag = |was: u8, to: u8| {
+                let (was, to) = (f32::from(was), f32::from(to));
+                was.clamp(to - reach, to + reach).round() as u8
+            };
+            let dragged = Rgb::new(drag(was.r, rgb.r), drag(was.g, rgb.g), drag(was.b, rgb.b));
+            BulbOutput::Color {
+                rgb: full_chroma(dragged),
+                bright,
             }
         }
         (Some(BulbOutput::White { kelvin: was, .. }), BulbOutput::White { kelvin, bright }) => {
             let mireds = |k: u16| 1e6 / f32::from(k.max(1));
-            if (mireds(was) - mireds(kelvin)).abs() < WHITE_HOLD {
-                BulbOutput::White {
-                    kelvin: was,
-                    bright,
-                }
+            let (from, to) = (mireds(was), mireds(kelvin));
+            let kelvin = if (from - to).abs() >= 2.0 * WHITE_HOLD {
+                kelvin
+            } else if (from - to).abs() < WHITE_HOLD {
+                was
             } else {
-                next
-            }
+                // Dragged along, one hold behind: still on a whole step,
+                // since both whites are.
+                (1e6 / (to + WHITE_HOLD.copysign(from - to))).round() as u16
+            };
+            BulbOutput::White { kelvin, bright }
         }
         _ => next,
     }
@@ -793,7 +815,11 @@ mod tests {
         for g in 101..=160 {
             last = hue_of(&mut amb, (200, g, 50));
         }
-        // Where the drift ended, within one hold.
+        // Once the picture has settled, where the drift ended, within one
+        // hold: the bulb follows a drift a hold behind, not in jumps.
+        for _ in 0..30 {
+            last = hue_of(&mut amb, (200, 160, 50));
+        }
         let target = crate::color::full_chroma(Rgb::new(200, 160, 50));
         assert!(last.g.abs_diff(target.g) < HUE_HOLD as u8, "{last:?}");
     }
@@ -1032,6 +1058,37 @@ mod tests {
         assert_eq!(
             f.average_zone(&SampleZone::new(0.0, 0.0, 1.0, 1.0), 2),
             Rgb::BLACK
+        );
+    }
+
+    #[test]
+    fn a_slow_fade_in_the_film_glides_on_the_bulb() {
+        // Four seconds from a red to an orange, as a film fades between
+        // two shots. The bulb follows a little every frame, rather than
+        // waiting for the whole hold and jumping to catch up, which showed
+        // as steps a few times a second.
+        let mut amb = Ambilight::new(1, EngineSettings::default());
+        let frames = 180;
+        let mut shown = Vec::new();
+        for k in 0..=frames {
+            let g = 40 + 120 * k / frames;
+            shown.push(hue_of(&mut amb, (200, g as u8, 20)));
+        }
+        let steps: Vec<u8> = shown
+            .windows(2)
+            .map(|w| {
+                w[0].r
+                    .abs_diff(w[1].r)
+                    .max(w[0].g.abs_diff(w[1].g))
+                    .max(w[0].b.abs_diff(w[1].b))
+            })
+            .collect();
+        let most = *steps.iter().max().unwrap();
+        let moving = steps.iter().filter(|&&s| s > 0).count();
+        assert!(most <= 5, "the bulb jumped {most} in one frame");
+        assert!(
+            moving >= frames / 3,
+            "the bulb moved on only {moving} frames"
         );
     }
 }

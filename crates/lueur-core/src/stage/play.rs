@@ -1,5 +1,6 @@
 //! Playing the stage: what each section strikes, and what each light shows.
 
+use super::dsp::follow;
 use super::fixture::Part;
 use super::tempo::FASTEST;
 use super::track::{BUILD_SECS, CALM_DRIFT_SECS, LATE_TURN, Mood, OFF_BEAT, Section, WHITE_KELVIN};
@@ -142,6 +143,32 @@ impl Stage {
         }
     }
 
+    /// The colours the room rests in and is washed with glide after the
+    /// phrase's, over about a beat. A wash, or a light between its
+    /// beats, that took a new harmony in a single frame showed the change as
+    /// a cut from one colour to the next, with nothing struck to carry it.
+    pub(super) fn glide_colours(&mut self, dt: f32, felt: f32) {
+        let (back, hit, alt) = self.roles();
+        // A breakdown rests in one deep colour drifting to its other shade.
+        let rest = if self.section == Section::Calm {
+            mix(
+                back,
+                alt,
+                0.5 - 0.5 * (TAU * self.held / CALM_DRIFT_SECS).cos(),
+            )
+        } else {
+            back
+        };
+        // Two easings in a row: the colours set off gently as well as
+        // arriving gently, instead of leaving at a rush.
+        let target = [rest, hit, alt];
+        let k = follow(dt, 0.3 * felt);
+        let [first, second] = self.shown.unwrap_or([target; 2]);
+        let first: [Rgb; 3] = std::array::from_fn(|i| mix(first[i], target[i], k));
+        let second = std::array::from_fn(|i| mix(second[i], first[i], k));
+        self.shown = Some([first, second]);
+    }
+
     /// What each light shows now.
     pub(super) fn light(&self, settings: &ShowSettings) -> Vec<BulbOutput> {
         let (back, hit, alt) = self.roles();
@@ -154,18 +181,9 @@ impl Stage {
         } else {
             0.0
         };
-        // A breakdown rests in one deep colour drifting to its other shade,
-        // a slow swell rolling across the room; both ease in.
+        // A breakdown's slow swell rolls across the room, easing in.
         let calm = self.section == Section::Calm;
-        let rest = if calm {
-            mix(
-                back,
-                alt,
-                0.5 - 0.5 * (TAU * self.held / CALM_DRIFT_SECS).cos(),
-            )
-        } else {
-            back
-        };
+        let [rest, _, wash_alt] = self.shown.map_or([back, hit, alt], |[_, shown]| shown);
         self.lamps
             .iter()
             .map(|lamp| {
@@ -182,7 +200,7 @@ impl Stage {
                     ),
                     Part::Wash => (
                         0.15 + 0.55 * self.bass.clamp(0.0, 1.0).powf(1.5) + 0.15 * swell,
-                        mix(rest, alt, lamp.tint),
+                        mix(rest, wash_alt, lamp.tint),
                     ),
                     Part::Accent => (0.05 + 0.2 * self.shimmer + 0.15 * swell, alt),
                 };
@@ -205,15 +223,27 @@ impl Stage {
                 // the beats, and the beats punch on top.
                 let lit = lamp.flash.max(lamp.glow * lamp.hold);
                 let level = base + (1.0 - base) * lit;
-                if lamp.white > 0.35 || (climb > 0.85 && lamp.part != Part::Wash) {
+                // How far the light has gone to white: a white flash fading
+                // out, or a build draining the colour as it climbs. Past
+                // [`WHITE_FROM`] the bulb shows its own white; short of it,
+                // its colour paled that far, so a white flash fades back
+                // into the colour rather than cutting to it, and a build
+                // whitens all the way instead of jumping the last stretch.
+                let whiten = if lamp.part == Part::Wash {
+                    0.6 * climb
+                } else {
+                    (climb / WHITE_CLIMB).min(1.0).powi(2)
+                };
+                let whiten = whiten.max(lamp.white / WHITE_FROM).min(1.0);
+                if lamp.white > WHITE_FROM || (climb > WHITE_CLIMB && lamp.part != Part::Wash) {
                     BulbOutput::White {
                         kelvin: WHITE_KELVIN,
                         bright: ((level * bright * 100.0).round() as u8).max(1),
                     }
                 } else {
                     // A hit strikes in its colour and fades back into the
-                    // room's; a build drains it towards white as it climbs.
-                    let rgb = if calm {
+                    // room's.
+                    let rgb = if calm && lamp.part != Part::Wash {
                         rest
                     } else if lamp.part == Part::Wash {
                         strike
@@ -223,13 +253,21 @@ impl Stage {
                         let struck = lamp.flash.max(lamp.glow) / OFF_BEAT;
                         mix(rest, strike, struck)
                     };
-                    let rgb = pale(rgb, 0.6 * climb);
-                    output(rgb, level * bright * even(rgb))
+                    let rgb = pale(rgb, whiten);
+                    // White plays at the level asked for; a colour is
+                    // evened out against the others.
+                    let even = even(rgb) + (1.0 - even(rgb)) * whiten;
+                    output(rgb, level * bright * even)
                 }
             })
             .collect()
     }
 }
+
+/// How white a flash must still be for the bulb to show its own white.
+const WHITE_FROM: f32 = 0.35;
+/// How far into a build the punches turn white.
+const WHITE_CLIMB: f32 = 0.85;
 
 /// `rgb` mixed `t` of the way to white.
 pub(super) fn pale(rgb: Rgb, t: f32) -> Rgb {

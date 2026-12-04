@@ -419,3 +419,54 @@ fn a_slow_bulb_washes_without_flicker() {
     };
     assert!(swing(0) > 40, "the punch barely moves");
 }
+
+#[test]
+fn the_room_glides_into_each_new_phrase() {
+    // A Hue washing beside two Yeelights. As each phrase turns the colours
+    // over, and each harmony gives way to the next, the wash glides into
+    // its new colours: with no beat struck to carry it, a cut from one
+    // colour to the next reads as a slideshow.
+    let mut fixtures = Fixture::row(3);
+    fixtures[1].interval = Duration::from_millis(200);
+    let s = ShowSettings::default();
+    let mut stage = Stage::new(&fixtures);
+    assert_eq!(stage.lamps[1].part, Part::Wash);
+    stage.enter(Section::Groove);
+    let frames = groove(
+        &mut stage,
+        &s,
+        (2 * PHRASE_BEATS * PHRASES_PER_HARMONY) as usize,
+    );
+    assert!(stage.phrases >= 2 * PHRASES_PER_HARMONY);
+    let mut most = 0;
+    for w in frames.windows(2) {
+        let (a, b) = (rgb(w[0][1]), rgb(w[1][1]));
+        let jump =
+            a.r.abs_diff(b.r)
+                .max(a.g.abs_diff(b.g))
+                .max(a.b.abs_diff(b.b));
+        most = most.max(jump);
+    }
+    assert!(most <= 48, "the wash cut {most} in one frame");
+}
+
+#[test]
+fn a_white_flash_fades_back_into_colour() {
+    // A punch flashing white in a drop goes back to its colour through
+    // paler and paler shades, not with a cut from white to full colour.
+    let s = ShowSettings::default();
+    let mut stage = playing(Pattern::Together);
+    stage.enter(Section::Drop);
+    settle(&mut stage, 0.8);
+    stage.lamps[0].hit(1.0, true);
+    let mut last = stage.frame(&s, between(), 0.025)[0];
+    assert!(matches!(last, BulbOutput::White { .. }));
+    for _ in 0..40 {
+        let now = stage.frame(&s, between(), 0.025)[0];
+        if let (BulbOutput::White { .. }, BulbOutput::Color { rgb, .. }) = (last, now) {
+            assert!(crate::color::saturation(rgb) < 0.3, "white cut to {rgb:?}");
+        }
+        last = now;
+    }
+    assert!(matches!(last, BulbOutput::Color { .. }), "still white");
+}

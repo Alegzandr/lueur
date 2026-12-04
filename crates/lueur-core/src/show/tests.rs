@@ -154,14 +154,11 @@ fn sickly(c: Rgb) -> bool {
     (65.0..=125.0).contains(&hsv(c).0)
 }
 
-/// One whole loop through the combinations, in seconds.
-const LOOP: f32 = COMBO_SECS * COMBOS.len() as f32;
-
 #[test]
 fn the_rainbow_lays_a_combination_across_the_room() {
     // Left to right, each light its own colour, close enough to its
     // neighbour to blend, never a sickly colour, all the way round.
-    for frame in play(ShowKind::Rainbow, 4, LOOP) {
+    for frame in play(ShowKind::Rainbow, 4, LOOP_SECS) {
         for w in frame.windows(2) {
             let g = gap(rgb(w[0]), rgb(w[1]));
             assert!((3.0..=60.0).contains(&g), "lights {g}° apart");
@@ -206,7 +203,7 @@ fn a_glide_steers_clear_of_the_yellow_greens() {
 #[test]
 fn the_rainbow_moves_through_every_combination() {
     // Over one loop, warm and cool alike, then back where it began.
-    let frames = play(ShowKind::Rainbow, 1, LOOP);
+    let frames = play(ShowKind::Rainbow, 1, LOOP_SECS);
     let hues: Vec<f32> = frames.iter().map(|f| hsv(rgb(f[0])).0).collect();
     let warm = |h: &f32| !(60.0..=330.0).contains(h);
     assert!(hues.iter().any(warm), "never warm");
@@ -220,8 +217,8 @@ fn the_rainbow_moves_through_every_combination() {
 
 #[test]
 fn the_rainbow_never_holds_still() {
-    // Even while a combination lingers, the colours drift.
-    let frames = play(ShowKind::Rainbow, 2, COMBO_SECS);
+    // Second by second, the colours keep changing.
+    let frames = play(ShowKind::Rainbow, 2, 25.0);
     for w in frames.chunks(25).collect::<Vec<_>>().windows(2) {
         assert_ne!(w[0][0], w[1][0], "the show stalled");
     }
@@ -402,4 +399,111 @@ fn a_loop_a_bulb_plays_by_itself_never_flashes() {
             }
         }
     }
+}
+
+/// A hue series unwrapped, so it can be read as a position round the wheel.
+fn unwrap(colours: &[Rgb]) -> Vec<f32> {
+    let mut at = hsv(colours[0]).0;
+    let mut out = vec![at];
+    for w in colours.windows(2) {
+        at += (hsv(w[1]).0 - hsv(w[0]).0 + 180.0).rem_euclid(360.0) - 180.0;
+        out.push(at);
+    }
+    out
+}
+
+/// The slowest stretch of `secs` seconds as a share of the typical one, for
+/// a hue sampled every `dt` seconds, leaving out the turns where it changes
+/// direction round the wheel (a turn must slow to a stop to stay smooth).
+fn slowest(hue: &[f32], dt: f32, secs: f32) -> f32 {
+    let w = (secs / dt) as usize;
+    let moves: Vec<f32> = hue.windows(w + 1).map(|s| s[w] - s[0]).collect();
+    let typical = moves.iter().map(|m| m.abs()).sum::<f32>() / moves.len() as f32;
+    // A stretch next to one going the other way is a turn.
+    let turn = |i: usize| {
+        let lo = i.saturating_sub(w);
+        let hi = (i + w).min(moves.len() - 1);
+        (lo..=hi).any(|j| moves[j] * moves[i] <= 0.0)
+    };
+    (0..moves.len())
+        .filter(|&i| !turn(i))
+        .map(|i| moves[i].abs() / typical)
+        .fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn the_rainbow_flows_without_pausing_on_each_colour() {
+    // A light that sat on each colour, then hurried to the next, looked
+    // like a slideshow. Every stretch of a few seconds must carry each light
+    // a fair share of its usual way round the wheel, save where it turns
+    // back, which it must slow down to do smoothly.
+    let dt = ShowKind::Rainbow.frame_ms() as f32 / 1000.0;
+    let frames = play(ShowKind::Rainbow, 2, LOOP_SECS);
+    for light in 0..2 {
+        let colours: Vec<Rgb> = frames.iter().map(|f| rgb(f[light])).collect();
+        let share = slowest(&unwrap(&colours), dt, 6.0);
+        assert!(
+            share >= 0.1,
+            "light {light} lingers: {share:.2} of its pace"
+        );
+    }
+}
+
+#[test]
+fn the_sunset_flows_without_pausing_on_each_colour() {
+    // Each light wanders at its own pace, but never so far off its drift
+    // that it sits on a colour for seconds and then rushes to catch up.
+    let dt = ShowKind::Sunset.frame_ms() as f32 / 1000.0;
+    let frames = play(ShowKind::Sunset, 3, 600.0);
+    for light in 0..3 {
+        let colours: Vec<Rgb> = frames.iter().map(|f| rgb(f[light])).collect();
+        let share = slowest(&unwrap(&colours), dt, 6.0);
+        assert!(
+            share >= 0.25,
+            "light {light} lingers: {share:.2} of its pace"
+        );
+    }
+}
+
+#[test]
+fn a_draught_bows_the_flame_without_a_step() {
+    // A draught ducks the flame hard, but over a few frames: taken in one,
+    // it was a step a bulb showed as a blink.
+    let s = settings(ShowKind::Candle);
+    let mut candle = Candle::new(3);
+    let frames: Vec<Vec<BulbOutput>> = (0..15_000).map(|_| candle.frame(&s, 0.04)).collect();
+    let mut deepest = 100;
+    for w in frames.windows(2) {
+        for (a, b) in w[0].iter().zip(&w[1]) {
+            let step = a.bright().abs_diff(b.bright());
+            assert!(step <= 18, "the flame stepped by {step}");
+            deepest = deepest.min(b.bright());
+        }
+    }
+    // The draughts still bite.
+    assert!(deepest < 60, "no draught: {deepest}");
+}
+
+#[test]
+fn the_sunset_a_bulb_plays_by_itself_glides_at_an_even_pace() {
+    // The bulb glides straight from each step to the next: every glide must
+    // travel round the wheel at about the same speed, or the bulb lingers
+    // on the short ones and rushes the long ones.
+    let s = settings(ShowKind::Sunset);
+    let steps = ShowKind::Sunset.own_loop(&s, 0.0).unwrap().steps;
+    let lap: u32 = steps.iter().map(|s| s.ms).sum();
+    assert!((83_000..=85_000).contains(&lap), "{lap}");
+    let speeds: Vec<f32> = (0..steps.len())
+        .map(|k| {
+            let from = rgb(steps[(k + steps.len() - 1) % steps.len()].output);
+            gap(from, rgb(steps[k].output)) / steps[k].ms as f32
+        })
+        .collect();
+    let fastest = speeds.iter().copied().fold(0.0, f32::max);
+    let slowest = speeds.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        fastest <= 1.5 * slowest,
+        "{:?} degrees a second",
+        speeds.iter().map(|s| s * 1000.0).collect::<Vec<_>>()
+    );
 }

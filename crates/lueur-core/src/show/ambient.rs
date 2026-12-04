@@ -1,20 +1,29 @@
 //! The shows that need no music: the colours, the sunset, the sea and the
 //! candle.
 
-use super::colour::{blend, clean_blend, even, from_hsv, output, palette_at, ramp};
+use super::colour::{
+    SHORTEST_WAY, blend, clean_blend, curve, even, from_hsv, hsv, hue_step, output, pace_through,
+    palette_at, ramp,
+};
 use super::palettes::{COMBOS, EMBER, FLAME, OCEAN, SUNSET};
 use super::{CLOCK_WRAP, ShowSettings, Step};
 use crate::color::{BulbOutput, Rgb};
 use crate::stage::Fixture;
 use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
-/// Seconds the colour show takes from one combination to the next.
-pub(super) const COMBO_SECS: f32 = 25.0;
-/// Seconds for the colours to drift across the lights and back, so the room
-/// never sits still even while a combination holds.
-const DRIFT_SECS: f32 = 20.0;
-/// How far the drift carries the colours, as a share of the room.
-const DRIFT: f32 = 0.12;
+/// Seconds the colour show takes through all its combinations and back to
+/// the first. A whole number of these fits in the show's clock, so the loop
+/// never jumps when the clock goes back to zero.
+pub(super) const LOOP_SECS: f32 = 240.0;
+/// Seconds for the colours to drift across the lights and back, so the
+/// lights do not all keep the same distance apart round the wheel.
+const DRIFT_SECS: f32 = 60.0;
+/// How far the drift carries the colours, as a share of the room. Small
+/// enough that the drift never moves a light faster than the show carries
+/// it forward: a sway that outran the flow would make each light step back
+/// and forth, pausing on a colour and then rushing on.
+const DRIFT: f32 = 0.05;
 
 /// Seconds the colour show takes round the whole wheel when a bulb plays it
 /// by itself, at its natural pace.
@@ -70,9 +79,9 @@ fn seed(light: usize, channel: u32) -> u32 {
 }
 
 /// The colour show: a combination of colours that go well together, laid
-/// across the lights playing it, left to right, gliding into the next (see
-/// [`spectrum`]). `place` is where the light stands among them, 0 at the
-/// left to 1 at the right.
+/// across the lights playing it, left to right, flowing on into the next
+/// without pausing (see [`spectrum`]). `place` is where the light stands
+/// among them, 0 at the left to 1 at the right.
 pub(super) fn rainbow(t: f32, place: f32, bright: f32) -> BulbOutput {
     let rgb = spectrum(t, place);
     output(rgb, bright * even(rgb))
@@ -99,22 +108,91 @@ pub(super) fn rainbow_loop(place: f32, bright: f32, pace: f32) -> Vec<Step> {
 /// The colour show's colour at time `t` for a light at `place` (0 at the
 /// left of the lights playing it, 1 at the right): the combination of the
 /// moment laid across the lights, drifting gently from side to side.
-///
-/// Each combination lingers a while, then glides into the next, every colour
-/// along the wheel to its place in it. The glide eases in and out without
-/// ever stopping dead, so nothing holds and then lurches on.
 fn spectrum(t: f32, place: f32) -> Rgb {
-    let pos = (t / COMBO_SECS).rem_euclid(COMBOS.len() as f32);
-    let i = (pos.floor() as usize).min(COMBOS.len() - 1);
-    let u = pos - pos.floor();
-    let glide = 0.25 * u + 0.75 * u * u * (3.0 - 2.0 * u);
-    let (from, to) = (&COMBOS[i], &COMBOS[(i + 1) % COMBOS.len()]);
-    let combo: [Rgb; 3] = std::array::from_fn(|k| clean_blend(from[k], to[k], glide));
+    let combo = combo_at(t);
     let x = (1.0 - 2.0 * DRIFT) * place + DRIFT * (1.0 + (TAU * t / DRIFT_SECS).sin());
     let at = x.clamp(0.0, 1.0) * 2.0;
     let k = (at.floor() as usize).min(1);
     clean_blend(combo[k], combo[k + 1], at - k as f32)
 }
+
+/// The combination of the moment, at time `t`.
+///
+/// Every colour flows through its place in each combination without
+/// stopping there: a curve through them all, at an even pace round the
+/// wheel. A light that paused on each colour and then hurried to the next
+/// would look like a slideshow, one colour after another, however softly
+/// each change was faded. A colour only slows where it turns back round the
+/// wheel, as it must to turn smoothly: the show goes from the warm colours
+/// to the cool ones and back the way that avoids the yellow-greens.
+fn combo_at(t: f32) -> [Rgb; 3] {
+    let track = &*TRACK;
+    let n = COMBOS.len();
+    let t = t.rem_euclid(LOOP_SECS);
+    let i = (0..n).rev().find(|&i| track.start[i] <= t).unwrap_or(0);
+    let s = (t - track.start[i]) / track.secs[i];
+    let (prev, next) = ((i + n - 1) % n, (i + 1) % n);
+    std::array::from_fn(|k| {
+        let glide = |j: usize| (track.step[j][k], track.secs[j]);
+        let (m0, m1) = (
+            pace_through(glide(prev), glide(i)),
+            pace_through(glide(i), glide(next)),
+        );
+        curve(track.hsv[i][k], glide(i), m0, m1, s)
+    })
+}
+
+/// The colour show's path through the combinations, worked out once.
+struct Track {
+    /// Hue, saturation and value of each colour of each combination.
+    hsv: Vec<[(f32, f32, f32); 3]>,
+    /// How far each colour goes to its place in the next combination: hue
+    /// round the wheel the way [`clean_blend`] would take, saturation and
+    /// value.
+    step: Vec<[[f32; 3]; 3]>,
+    /// Seconds from each combination to the next.
+    secs: Vec<f32>,
+    /// When the show reaches each combination, in seconds into the loop.
+    start: Vec<f32>,
+}
+
+/// Each glide takes as long as its colours have to travel, so the show
+/// moves round the wheel at an even pace: a short hop does not crawl and a
+/// long one does not rush.
+static TRACK: LazyLock<Track> = LazyLock::new(|| {
+    let n = COMBOS.len();
+    let hsv: Vec<[(f32, f32, f32); 3]> = COMBOS.iter().map(|c| c.map(hsv)).collect();
+    let step: Vec<[[f32; 3]; 3]> = (0..n)
+        .map(|i| {
+            std::array::from_fn(|k| {
+                let ((ha, sa, va), (hb, sb, vb)) = (hsv[i][k], hsv[(i + 1) % n][k]);
+                [hue_step(ha, hb), sb - sa, vb - va]
+            })
+        })
+        .collect();
+    // A glide whose colours barely move still takes a moment, so the
+    // combination it reaches has time to be seen.
+    let way: Vec<f32> = step
+        .iter()
+        .map(|s| (s.iter().map(|d| d[0].abs()).sum::<f32>() / 3.0).max(SHORTEST_WAY))
+        .collect();
+    let total: f32 = way.iter().sum();
+    let secs: Vec<f32> = way.iter().map(|w| LOOP_SECS * w / total).collect();
+    let start = secs
+        .iter()
+        .scan(0.0, |at, s| {
+            let here = *at;
+            *at += s;
+            Some(here)
+        })
+        .collect();
+    Track {
+        hsv,
+        step,
+        secs,
+        start,
+    }
+});
 
 /// Where each light stands across the room, 0 at the left to 1 at the right.
 ///
@@ -146,27 +224,45 @@ pub(super) fn places(fixtures: &[Fixture]) -> Vec<f32> {
 
 /// The sunset: each light wanders through the warm colours at its own pace,
 /// and swells and settles slowly, like the sky as clouds pass.
+///
+/// The wander only hurries a light a little or holds it back a little: one
+/// that could cancel the sky's own drift sat on a colour for seconds, then
+/// caught up in a rush, and the eye saw one colour, then the next.
 pub(super) fn sunset(t: f32, i: usize, n: usize, bright: f32) -> BulbOutput {
-    let pos = t / 14.0 + spread(i, n, 1.6) + 0.9 * noise(seed(i, 1), t / 23.0);
+    let pos = t / 14.0 + spread(i, n, 1.6) + 0.3 * noise(seed(i, 1), t / 23.0);
     let rgb = palette_at(SUNSET, pos);
     let swell = 0.86 + 0.14 * noise(seed(i, 2), t / 9.0);
     output(rgb, bright * swell * even(rgb))
 }
 
 /// The sunset as a bulb plays it by itself: through the warm colours, one
-/// every 14 seconds at the natural pace, swelling and settling as it goes.
-/// A light further right starts further along, as in the show.
+/// every 14 seconds on average at the natural pace, swelling and settling as
+/// it goes. A light further right starts further along, as in the show.
+///
+/// Each glide takes as long as its hue has to travel, so the bulb moves
+/// round the wheel at an even pace: given the same time each, it crawled
+/// through the short glides and rushed the long ones, and each change of
+/// pace read as a new colour arriving.
 pub(super) fn sunset_loop(place: f32, bright: f32, pace: f32) -> Vec<Step> {
     let n = SUNSET.len();
-    let ms = (14_000.0 / pace).round() as u32;
     let start = (place.clamp(0.0, 1.0) * 1.6).round() as usize;
+    let colour = |k: usize| SUNSET[(start + k) % n];
+    // The way into each step, from the one before it.
+    let way: Vec<f32> = (0..n)
+        .map(|k| {
+            let (from, to) = (hsv(colour(k + n - 1)).0, hsv(colour(k)).0);
+            hue_step(from, to).abs().max(SHORTEST_WAY)
+        })
+        .collect();
+    let total: f32 = way.iter().sum();
+    let lap = 14_000.0 * n as f32 / pace;
     (0..n)
         .map(|k| {
-            let rgb = SUNSET[(start + k) % n];
+            let rgb = colour(k);
             let swell = if k % 2 == 0 { 1.0 } else { 0.86 };
             Step {
                 output: output(rgb, bright * swell * even(rgb)),
-                ms,
+                ms: (lap * way[k] / total).round() as u32,
             }
         })
         .collect()
@@ -284,6 +380,8 @@ impl Candle {
     pub fn frame(&mut self, settings: &ShowSettings, dt: f32) -> Vec<BulbOutput> {
         // Draughts per second, per flame: one every quarter of a minute or so.
         const GUSTS: f32 = 0.07;
+        // How fast the flame follows a draught, per second.
+        const GUST_FOLLOW: f32 = 8.0;
         self.t = (self.t + dt) % CLOCK_WRAP;
         let t = self.t;
         let bright = settings.bright();
@@ -294,10 +392,14 @@ impl Candle {
             .enumerate()
             .map(|(i, f)| {
                 if rng.next() < GUSTS * dt {
-                    f.gust_target = f.gust_target.max(0.25 + 0.25 * rng.next());
+                    f.gust_target = f.gust_target.max(0.31 + 0.31 * rng.next());
                 }
                 f.gust_target *= (-dt * 2.8).exp();
-                f.gust += (f.gust_target - f.gust) * (dt * 18.0).min(1.0);
+                // The flame bows to a draught over a tenth of a second or
+                // so, as a real one does. Taken in a single frame, the dip
+                // was a step a bulb showed as a blink, all the coarser on a
+                // bulb that cannot fade between frames.
+                f.gust += (f.gust_target - f.gust) * (1.0 - (-dt * GUST_FOLLOW).exp());
 
                 let sway = 0.06 * noise(seed(i, 11), t * 1.1);
                 // A draught makes the flame flutter harder as well as dip.
