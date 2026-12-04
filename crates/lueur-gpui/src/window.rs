@@ -110,7 +110,7 @@ impl MainWindow {
         };
         let unbound_label = t(cx, "unbound_badge");
         let offers_label = t(cx, "offers_badge");
-        let nav = View::ALL.iter().enumerate().map(|(i, &view)| {
+        let mut nav = View::ALL.iter().enumerate().map(|(i, &view)| {
             let selected = view == current;
             let label = t(cx, view.label_key());
             // An offer waits on the user, so its count is amber; lights
@@ -174,6 +174,10 @@ impl MainWindow {
             })
             .on_click(cx.listener(move |this, _, _, cx| this.go(view, cx)))
         });
+        // Settings is not a place in the room like the other pages, so it
+        // sits at the foot of the column, apart from them. It stays the last
+        // tab of the list, for Tab and for its shortcut.
+        let settings = nav.next_back();
         div()
             .id("sidebar")
             .role(Role::Navigation)
@@ -216,10 +220,13 @@ impl MainWindow {
                 div()
                     .id("pages")
                     .role(Role::TabList)
+                    .flex_1()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .children(nav),
+                    .children(nav)
+                    .child(div().flex_1())
+                    .children(settings),
             )
             .into_any_element()
     }

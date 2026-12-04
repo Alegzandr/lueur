@@ -589,3 +589,15 @@ pub fn apply_language(lang: Lang, shell: &Arc<Shell>, cx: &mut App) {
     .detach();
     cx.refresh_windows();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_is_the_last_page() {
+        // The sidebar sets the last page apart, at its foot: it must be
+        // Settings, not a page of the room.
+        assert_eq!(View::ALL.last(), Some(&View::Settings));
+    }
+}

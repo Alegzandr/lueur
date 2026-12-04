@@ -406,7 +406,8 @@ the room's photograph elsewhere, which run under it), parted from the page
 by a separator hairline. Sidebar items 36px high, 7px radius, icon plus
 label. Hover fills `surface-hover`; the active page becomes a small card
 (surface + card edge) with its icon in Filament Amber. Count badges are grey
-pills. In a window 1100px wide or less the column folds to 60px: icons
+pills. The pages of the room (Lighting, Room, Bulbs, Share) stack at the
+top; Settings sits alone at the foot of the column. In a window 1100px wide or less the column folds to 60px: icons
 alone, each still named in its tooltip and for screen readers, the logo
 without the name, and a count badge as a small pill on its icon's corner.
 In GPUI the column is the opaque `sidebar` grey for now, and does not fold
