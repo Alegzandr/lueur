@@ -504,6 +504,18 @@ pub fn apply_scene(
     result
 }
 
+/// Hold one white or one colour on the lights named, or on every light with
+/// None. Stops the effects playing on them.
+pub fn apply_tint(
+    shell: &Shell,
+    tint: lueur_core::scene::Tint,
+    light_ids: Option<&[String]>,
+) -> AppResult<PowerResult> {
+    let result = lights::apply_tint(shell, tint, light_ids);
+    shell.tray_refresh();
+    result
+}
+
 /// Start the ambilight, or the show named by `mode` (see `Mode::id`), on the
 /// whole room, replacing whatever runs. Opening the bulbs blocks (the
 /// music-mode handshake).

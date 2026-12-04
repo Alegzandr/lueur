@@ -7,7 +7,7 @@ use super::controls::{Kind, btn, gradient_slider, hue_stops, rgb8, warmth_stops}
 use super::model::{MAX_KELVIN, MIN_KELVIN, PALETTE, Room, hue_rgb, rgb_hue};
 use crate::i18n::{fill, pct, t};
 use crate::theme::{Theme, size};
-use crate::ui::{self, choice};
+use crate::ui;
 use gpui::{
     AnyElement, Context, IntoElement, PathBuilder, Role, SharedString, Toggled, Window, canvas,
     div, point, prelude::*, px,
@@ -26,32 +26,6 @@ fn pool(mode: Option<&str>) -> Option<&'static str> {
 }
 
 impl LightingPage {
-    /// Switch the lights set by hand between a white and a colour, back to
-    /// what they were last given in the other.
-    fn set_tint_mode(&mut self, ids: Vec<String>, to_colour: bool, cx: &mut Context<Self>) {
-        let Some(first) = ids.first() else { return };
-        let tint = Room::of(self.lueur.read(cx)).state(first).tint;
-        let next = match (tint, to_colour) {
-            (Tint::White { kelvin }, true) => {
-                self.last_kelvin = kelvin;
-                let [r, g, b] = self.last_colour;
-                Tint::Color { r, g, b }
-            }
-            (Tint::Color { r, g, b }, false) => {
-                self.last_colour = [r, g, b];
-                Tint::White {
-                    kelvin: self.last_kelvin,
-                }
-            }
-            _ => return,
-        };
-        self.lueur.update(cx, |l, cx| {
-            for id in &ids {
-                l.adjust_light(id, |s| s.tint = next, cx);
-            }
-        });
-    }
-
     pub(super) fn tune(
         &mut self,
         width: f32,
@@ -119,7 +93,29 @@ impl LightingPage {
             .filter(|id| room.mode_of(id).is_none())
             .cloned()
             .collect();
-        let tint = by_hand.first().map(|id| room.state(id).tint);
+        // Only what the mode the lights hold takes: the warmth for the White
+        // mode, the swatches for the Colour mode, nothing more for a mood.
+        let whites: Vec<u16> = by_hand.iter().filter_map(|id| room.white_of(id)).collect();
+        let colours: Vec<[u8; 3]> = by_hand.iter().filter_map(|id| room.colour_of(id)).collect();
+        let kept = self.warmth_for.as_ref() == Some(&by_hand)
+            && by_hand.iter().all(|id| {
+                let s = room.state(id);
+                s.on && matches!(s.tint, Tint::White { .. }) && !l.config.natural.contains(id)
+            });
+        let tint = if by_hand.is_empty() {
+            None
+        } else if whites.len() == by_hand.len() || kept {
+            let kelvin = match room.state(&by_hand[0]).tint {
+                Tint::White { kelvin } => kelvin,
+                Tint::Color { .. } => self.last_kelvin,
+            };
+            Some(Tint::White { kelvin })
+        } else if colours.len() == by_hand.len() {
+            let [r, g, b] = colours[0];
+            Some(Tint::Color { r, g, b })
+        } else {
+            None
+        };
 
         let label = t(cx, "brightness");
         let mixed_text = t(cx, "bright_mixed");
@@ -168,7 +164,15 @@ impl LightingPage {
                 .into_any_element(),
         ];
 
-        // --- White and colour, for the lights set by hand ---
+        // --- The white or the colour, for the lights that hold one ---
+        match tint {
+            Some(Tint::White { kelvin }) => {
+                self.last_kelvin = kelvin;
+                self.warmth_for = Some(by_hand.clone());
+            }
+            Some(Tint::Color { r, g, b }) => self.last_colour = [r, g, b],
+            None => {}
+        }
         if let Some(tint) = tint {
             blocks.push(self.tint_block(tint, by_hand, theme, window, cx));
         }
@@ -232,24 +236,10 @@ impl LightingPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = t(cx, "tint");
-        let page = cx.entity().downgrade();
-        let ids = by_hand.clone();
-        let colour = matches!(tint, Tint::Color { .. });
-        let segmented = ui::segmented(
-            "tint",
-            label.clone(),
-            Some(&colour),
-            vec![
-                choice(false, t(cx, "white")),
-                choice(true, t(cx, "tint_colour")),
-            ],
-            theme,
-            move |to, _, cx| {
-                let ids = ids.clone();
-                let _ = page.update(cx, |p, cx| p.set_tint_mode(ids, to, cx));
-            },
-        );
+        let label = match tint {
+            Tint::White { .. } => t(cx, "warmth"),
+            Tint::Color { .. } => t(cx, "tint_colour"),
+        };
         let lueur = self.lueur.clone();
         let below = match tint {
             Tint::White { kelvin } => {
@@ -385,7 +375,15 @@ impl LightingPage {
         div()
             .flex()
             .flex_col()
-            .child(ui::row(0, label, None, segmented, theme))
+            .child(
+                div()
+                    .px(px(size::S4))
+                    .pt(px(size::S3))
+                    .pb(px(size::S2))
+                    .text_size(px(size::T_MD))
+                    .text_color(theme.text)
+                    .child(label),
+            )
             .child(div().px(px(size::S4)).pb(px(size::S3)).child(below))
             .into_any_element()
     }

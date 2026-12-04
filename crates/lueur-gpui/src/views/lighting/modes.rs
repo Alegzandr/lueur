@@ -1,11 +1,11 @@
-//! What the lights picked do: one grid of
-//! fixed modes (the moods), one of animated ones (the screen and the shows),
+﻿//! What the lights picked do: one grid of
+//! fixed modes (the moods, one held white and one held colour), one of animated ones (the screen and the shows),
 //! each a framed photograph of the room under it, and under them the
 //! settings of the animated ones playing there.
 
 use super::LightingPage;
 use super::controls::{picture, zone_badge};
-use super::model::{self, ANIMATED, PACED, Room, current_feel, show_pace, times};
+use super::model::{self, ANIMATED, COLOUR, PACED, Room, WHITE, current_feel, show_pace, times};
 use crate::i18n::{fill, t};
 use crate::state::View;
 use crate::theme::{Theme, size};
@@ -15,7 +15,7 @@ use gpui::{
     Toggled, Window, div, ease_in_out, prelude::*, px,
 };
 use lueur_core::config::AudioSource;
-use lueur_core::scene::{MOODS, NATURAL};
+use lueur_core::scene::{MOODS, NATURAL, Tint};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -37,10 +37,12 @@ struct Tile {
     name: SharedString,
     plays: Plays,
     tip: Option<SharedString>,
-    span: u16,
     animated: bool,
     pending: bool,
     disabled: bool,
+    /// The colour laid over its picture: the held colour's tile shows the
+    /// colour it would give.
+    tint: Option<[u8; 3]>,
 }
 
 impl LightingPage {
@@ -63,7 +65,7 @@ impl LightingPage {
                 .join(", ")
         };
 
-        // --- Fixed: the moods ---
+        // --- Fixed: the moods, then a white and a colour of one's own ---
         let mut fixed = Vec::new();
         for (id, tip) in std::iter::once((NATURAL, Some(t(cx, "mood_natural_tip"))))
             .chain(MOODS.iter().map(|m| (m.id, None)))
@@ -89,10 +91,51 @@ impl LightingPage {
                 } else {
                     tip
                 },
-                span: if id == NATURAL { 2 } else { 1 },
                 animated: false,
                 pending: pending.as_deref() == Some(id),
                 disabled: pending.is_some(),
+                tint: None,
+            });
+        }
+        // The white and the colour held by hand: the one the lights picked
+        // show, or the last one chosen on this page. Picked, the warmth or
+        // the swatches open under the grids.
+        let whites: Vec<u16> = ids.iter().filter_map(|x| room.white_of(x)).collect();
+        let colours: Vec<[u8; 3]> = ids.iter().filter_map(|x| room.colour_of(x)).collect();
+        let white = Tint::White {
+            kelvin: whites.first().copied().unwrap_or(self.last_kelvin),
+        };
+        let [r, g, b] = colours.first().copied().unwrap_or(self.last_colour);
+        let colour = Tint::Color { r, g, b };
+        for (id, tint, showing) in [
+            (WHITE, white, whites.len()),
+            (COLOUR, colour, colours.len()),
+        ] {
+            let held = |x: &String| match id {
+                WHITE => room.white_of(x).is_some(),
+                _ => room.colour_of(x).is_some(),
+            };
+            let plays = if !ids.is_empty() && showing == ids.len() {
+                Plays::All
+            } else if showing == 0 {
+                Plays::None
+            } else {
+                Plays::Some
+            };
+            let showing: Vec<String> = ids.iter().filter(|x| held(x)).cloned().collect();
+            fixed.push(Tile {
+                id,
+                name: t(cx, &format!("mood_{id}")),
+                plays,
+                tip: if plays == Plays::Some {
+                    Some(names(&showing).into())
+                } else {
+                    Some(t(cx, &format!("mood_{id}_tip")))
+                },
+                animated: false,
+                pending: pending.as_deref() == Some(id),
+                disabled: pending.is_some(),
+                tint: Some(model::tint_rgb(tint)),
             });
         }
 
@@ -127,28 +170,44 @@ impl LightingPage {
                 name: t(cx, &format!("mode_{id}")),
                 plays,
                 tip,
-                span: 1,
                 animated: true,
                 pending: is_pending,
                 disabled: busy && !is_pending,
+                tint: None,
             });
         }
 
         let cols: u16 = if width >= WIDE { 6 } else { 3 };
-        // Each picture is as high as a single column's is, the natural
-        // light's too, so a row's pictures line up whatever their width.
+        // Seven fixed tiles fill their rows: on six columns the natural light
+        // takes two and the White and Colour tiles three each; on three
+        // columns the natural light takes a row of its own.
+        let span = |id: &str| match (id, cols) {
+            (NATURAL, 6) => 2,
+            (NATURAL, _) => 3,
+            (WHITE | COLOUR, 6) => 3,
+            _ => 1,
+        };
+        // Every picture is as high as a single column's is, the wider tiles'
+        // too, so every row of both grids is as high.
         let pic_h =
             ((width - f32::from(cols - 1) * size::S2) / f32::from(cols) * 0.46 - 6.0).max(54.0);
         let reduce = cx.reduce_motion();
         let lueur = self.lueur.clone();
+        let page = cx.entity().downgrade();
         let tile = |tile: Tile| -> AnyElement {
             let lueur = lueur.clone();
+            let page = page.clone();
             let id = tile.id;
             let zoom = Rc::new(Cell::new(1.0));
-            let pic = picture(model::picture_of(id), zoom.clone(), None, size::R_LG - 5.0)
-                .h(px(pic_h))
-                .min_h(px(54.0))
-                .bg(theme.sunken);
+            let pic = picture(
+                model::picture_of(id),
+                zoom.clone(),
+                tile.tint,
+                size::R_LG - 5.0,
+            )
+            .h(px(pic_h))
+            .min_h(px(54.0))
+            .bg(theme.sunken);
             // An animated mode playing: its picture drifts closer, slowly; a
             // pending choice breathes. Both stand still under reduced motion,
             // the pending one dimmed instead.
@@ -189,7 +248,7 @@ impl LightingPage {
                 .when_some(tile.tip.clone(), |d, tip| {
                     d.aria_description(tip.clone()).tooltip(ui::tip(tip))
                 })
-                .col_span(tile.span)
+                .col_span(span(id))
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -212,8 +271,15 @@ impl LightingPage {
                 .when(!disabled, |d| {
                     d.hover(|s| s.bg(theme.material_hover))
                         .on_click(move |_, _, cx| {
+                            // A tile picked is a new mode: the warmth slider
+                            // kept open for a white by hand lets go.
+                            let _ = page.update(cx, |p, _| p.warmth_for = None);
                             lueur.update(cx, |l, cx| {
-                                if id == NATURAL || MOODS.iter().any(|m| m.id == id) {
+                                if id == WHITE {
+                                    l.apply_tint(id, white, cx)
+                                } else if id == COLOUR {
+                                    l.apply_tint(id, colour, cx)
+                                } else if id == NATURAL || MOODS.iter().any(|m| m.id == id) {
                                     l.apply_mood(id, cx)
                                 } else {
                                     l.choose_mode(id, cx)

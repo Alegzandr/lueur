@@ -895,6 +895,35 @@ pub fn apply_scene(state: &AppState, id: &str, ids: Option<&[String]>) -> AppRes
             .ok_or_else(|| AppError::new("scene_missing"))?
             .state()
     };
+    let natural = id == scene::NATURAL;
+    apply_fixed(state, ids, natural, |_| wish)
+}
+
+/// Hold one white or one colour on `ids`, or on every light with `None`, the
+/// way a mood holds its white: whatever effect plays on them stops first.
+/// Each light keeps the brightness it was last given by hand, so picking the
+/// white or the colour mode does not also change how bright the room is.
+pub fn apply_tint(
+    state: &AppState,
+    tint: scene::Tint,
+    ids: Option<&[String]>,
+) -> AppResult<PowerResult> {
+    let saved = state.lock_config()?.states.clone();
+    apply_fixed(state, ids, false, |id| LightState {
+        on: true,
+        bright: saved.get(id).copied().unwrap_or_default().bright,
+        tint,
+    })
+}
+
+/// Stop the effects on `ids` (every effect, with `None`), then show each
+/// light what `wish` gives it. `natural` says whether they follow the day.
+fn apply_fixed(
+    state: &AppState,
+    ids: Option<&[String]>,
+    natural: bool,
+    wish: impl Fn(&str) -> LightState,
+) -> AppResult<PowerResult> {
     crate::auto::user_took_over(state);
     let ids: Vec<String> = match ids {
         Some(ids) => {
@@ -907,10 +936,10 @@ pub fn apply_scene(state: &AppState, id: &str, ids: Option<&[String]>) -> AppRes
             cfg.bindings.iter().map(|b| b.light_id.clone()).collect()
         }
     };
-    set_natural(state, &ids, id == scene::NATURAL)?;
+    set_natural(state, &ids, natural)?;
     apply_many(
         state,
-        |b| ids.contains(&b.light_id).then_some(wish),
+        |b| ids.contains(&b.light_id).then(|| wish(&b.light_id)),
         false,
         Asker::User,
     )

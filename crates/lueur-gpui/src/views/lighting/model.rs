@@ -136,6 +136,11 @@ pub fn rgb_hue([r, g, b]: [u8; 3]) -> f32 {
     h * 60.0
 }
 
+/// The fixed mode that holds one white of one's choosing, beside the moods.
+pub const WHITE: &str = "white";
+/// The fixed mode that holds one colour, beside the moods.
+pub const COLOUR: &str = "colour";
+
 /// A mode or mood's photograph, by the path the assets give it.
 pub fn picture_of(id: &str) -> &'static str {
     match id {
@@ -150,7 +155,7 @@ pub fn picture_of(id: &str) -> &'static str {
         "reading" => "modes/reading.webp",
         "relax" => "modes/relax.webp",
         "night" => "modes/night.webp",
-        "custom" => "modes/custom.webp",
+        "custom" | "white" | "colour" => "modes/custom.webp",
         _ => "modes/off.webp",
     }
 }
@@ -332,6 +337,32 @@ impl<'a> Room<'a> {
         }
         let s = self.config.states.get(id)?;
         MOODS.iter().find(|m| *s == m.state()).map(|m| m.id)
+    }
+
+    /// The colour a light holds by hand, if it is on and shows one rather
+    /// than a white or an effect: what the colour mode's tile ticks.
+    pub fn colour_of(&self, id: &str) -> Option<[u8; 3]> {
+        if self.driven(id) || self.mode_of(id).is_some() || self.config.natural.contains(id) {
+            return None;
+        }
+        let s = self.config.states.get(id)?;
+        match s.tint {
+            Tint::Color { r, g, b } if s.on => Some([r, g, b]),
+            _ => None,
+        }
+    }
+
+    /// The white a light holds by hand, if it is on and shows a white that
+    /// is none of the moods: what the white mode's tile ticks.
+    pub fn white_of(&self, id: &str) -> Option<u16> {
+        if self.driven(id) || self.mode_of(id).is_some() || self.mood_of(id).is_some() {
+            return None;
+        }
+        let s = self.config.states.get(id)?;
+        match s.tint {
+            Tint::White { kelvin } if s.on => Some(kelvin),
+            _ => None,
+        }
     }
 
     pub fn doing_of(&self, id: &str) -> Doing {
@@ -552,6 +583,31 @@ mod tests {
             });
         }
         c
+    }
+
+    #[test]
+    fn only_a_colour_held_by_hand_ticks_the_colour_tile() {
+        let mut c = config(&["a", "b", "c", "d"], &["a", "b", "c", "d"]);
+        let red = |on| LightState {
+            on,
+            bright: 50,
+            tint: Tint::Color { r: 255, g: 0, b: 0 },
+        };
+        c.states.insert("a".into(), red(true));
+        c.states.insert("b".into(), MOODS[0].state());
+        c.states.insert("c".into(), red(false));
+        c.states.insert("d".into(), red(true));
+        let s = status(vec![("rainbow", vec!["d"])]);
+        let room = Room {
+            config: &c,
+            status: &s,
+            target: &[],
+        };
+        assert_eq!(room.colour_of("a"), Some([255, 0, 0]));
+        // A white, a light off and a light an effect plays show no colour.
+        assert_eq!(room.colour_of("b"), None);
+        assert_eq!(room.colour_of("c"), None);
+        assert_eq!(room.colour_of("d"), None);
     }
 
     #[test]

@@ -39,7 +39,9 @@ On the Lighting page every light has its own switch, and *All off* and the
 *Sleep timer* sit right above them. What you choose next goes to the whole
 room, or, once you click a light's card, to that light alone: a
 mode, still (Natural light, which follows the time of day, Daylight,
-Reading, Relax and Night light) or animated (Screen, Music, which plays the
+Reading, Relax and Night light, then White and Colour, which hold a white
+or a colour you pick, with only the settings that mode takes under them) or
+animated (Screen, Music, which plays the
 track on your lights like a stage, Rainbow, Sunset, Ocean and Candle), a
 brightness, a white or a colour. Save the current lighting as a scene, say
 Film with the TV light on Screen, the kitchen off and the desk on Night

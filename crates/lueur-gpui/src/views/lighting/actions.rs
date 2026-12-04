@@ -11,7 +11,7 @@ use crate::state::{Lueur, model};
 use gpui::{App, Context, Entity, Global, SharedString, Task};
 use lueur_core::color::Rgb;
 use lueur_core::config::{AppConfig, SavedScene, SceneLight};
-use lueur_core::scene::{LightState, NATURAL};
+use lueur_core::scene::{LightState, NATURAL, Tint};
 use lueur_shell::lights::PowerResult;
 use lueur_shell::service::{self, EffectStatus};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -171,17 +171,44 @@ impl Lueur {
     /// A built-in mood, or the natural light, on the lights picked or the
     /// whole room. Stops the effects playing on them.
     pub fn apply_mood(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mood = id.to_string();
+        self.apply_fixed(id, cx, move |s, picked| {
+            service::apply_scene(s, &mood, picked)
+        });
+    }
+
+    /// One white (`WHITE`) or one colour (`COLOUR`) held on the lights
+    /// picked or the whole room, the fixed modes beside the moods. Stops the
+    /// effects playing on them.
+    pub fn apply_tint(&mut self, id: &str, tint: Tint, cx: &mut Context<Self>) {
+        self.apply_fixed(id, cx, move |s, picked| {
+            service::apply_tint(s, tint, picked)
+        });
+    }
+
+    /// A fixed mode (`id` marks its tile as pending) applied by `apply` to
+    /// the lights picked, or to the whole room with None.
+    fn apply_fixed(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(
+            &lueur_shell::Shell,
+            Option<&[String]>,
+        ) -> lueur_shell::error::AppResult<PowerResult>
+        + Send
+        + 'static,
+    ) {
         if self.pending.is_some() {
             return;
         }
         self.pending = Some(id.to_string());
         cx.notify();
         let picked = Room::of(self).picked();
-        let id = id.to_string();
         self.run_then(
             cx,
             move |s| {
-                let res = service::apply_scene(s, &id, picked.as_deref())?;
+                let res = apply(s, picked.as_deref())?;
                 Ok((res, service::get_config(s)?, service::effect_status(s)))
             },
             |this, result, cx| {

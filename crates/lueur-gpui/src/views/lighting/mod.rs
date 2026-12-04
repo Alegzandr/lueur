@@ -80,12 +80,17 @@ pub struct LightingPage {
     /// When the panel last closed on a click outside it, so the same click
     /// on the clock does not open it again.
     sleep_closed_at: Option<Instant>,
-    /// What the lights were last given in the other tint, so switching
-    /// between White and Colour comes back to it.
+    /// The white and the colour last held by hand, so the White and Colour
+    /// tiles come back to them.
     last_kelvin: u16,
     last_colour: [u8; 3],
     /// The hue slider for a colour of one's own, open or not.
     custom_colour: bool,
+    /// The lights whose warmth slider stays open while they are set by hand
+    /// in white, even on a white that happens to be a mood's: dragged across
+    /// Reading's white, the slider must not vanish under the pointer. Picking
+    /// a tile lets it go.
+    warmth_for: Option<Vec<String>>,
     _subscriptions: Vec<Subscription>,
     _ticker: Task<()>,
 }
@@ -146,8 +151,9 @@ impl LightingPage {
             sleep_at: Rc::new(Cell::new(None)),
             sleep_closed_at: None,
             last_kelvin: 2700,
-            last_colour: model::PALETTE[1].0,
+            last_colour: model::PALETTE[5].0,
             custom_colour: false,
+            warmth_for: None,
             _subscriptions: vec![watch],
             _ticker: ticker,
         }
