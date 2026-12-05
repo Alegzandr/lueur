@@ -179,6 +179,11 @@ impl BulbsPage {
             Ok(found) => found,
             Err(e) => {
                 if !quiet {
+                    // A search that failed in front of the user is still
+                    // a search done: otherwise the page, which looks by
+                    // itself until it has searched once, would start
+                    // again at every change, the button greyed for good.
+                    self.has_scanned = true;
                     self.lueur.update(cx, |l, cx| l.fail(&e, cx));
                 }
                 cx.notify();
