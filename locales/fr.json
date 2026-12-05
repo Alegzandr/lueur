@@ -135,7 +135,7 @@
     "map_broad": "Zone large",
     "map_left": "Bord gauche",
     "map_right": "Bord droit",
-    "map_slice": "Zone en face",
+    "map_slice": "Milieu de l'écran",
     "add_light": "Ajouter une lumière",
     "add_corner": "Ajouter un coin",
     "reset_shape": "Réinitialiser la forme",
@@ -215,13 +215,14 @@
     "first_title": "Aucune ampoule pour l'instant",
     "first_text": "Lueur trouve les Yeelight, Hue, WiZ, LIFX, Govee et Nanoleaf de ce réseau.",
     "no_music": "ne peut pas suivre l'écran",
-    "use_for": "Utiliser pour…",
+    "use_for": "Choisir sa lumière",
     "new_light": "Une nouvelle lumière",
     "add": "Ajouter",
     "add_all": "Tout ajouter",
     "in_room": "Dans la pièce",
     "unassign": "Retirer l'ampoule",
-    "unassign_tip": "La lumière reste dans la pièce, sans cette ampoule",
+    "unassign_tip": "Retirer l'ampoule. La lumière reste dans la pièce.",
+    "bulb_address": "Adresse : {ip}",
     "pick_above": "Sans ampoule",
     "tips_title": "Une ampoule manque ?",
     "tip_1": "Yeelight et Govee : activez le contrôle LAN dans leur application.",
@@ -278,6 +279,7 @@
     "pair_checking": "Vérification…",
     "display": "Écran",
     "display_main": "principal",
+    "display_n": "Écran {n}",
     "sound_source": "Source du son",
     "sound_source_tip": "Ce que suit l'effet Musique. La sortie par défaut suit celle de Windows quand elle change. Une application apparaît ici dès qu'elle a joué du son depuis son ouverture.",
     "listens_to": "Écoute",
@@ -436,6 +438,10 @@
     "n_lights": [
       "{n} lumière",
       "{n} lumières"
+    ],
+    "lights_unbound": [
+      "{n} lumière sans ampoule",
+      "{n} lumières sans ampoule"
     ],
     "tuya_added": [
       "{n} ampoule Smart Life a été ajoutée à votre pièce.",

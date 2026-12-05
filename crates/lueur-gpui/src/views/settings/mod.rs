@@ -9,7 +9,10 @@ use crate::i18n::{self, Lang, fill, t};
 use crate::state::Lueur;
 use crate::theme::{Theme, size, theme};
 use crate::ui::{self, choice};
-use choices::{SoundWords, chosen_sound, fps_options, monitor_label, nearest_curve, sound_choices};
+use choices::{
+    DisplayWords, SoundWords, chosen_sound, fps_options, monitor_label, nearest_curve,
+    sound_choices,
+};
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, Role, SharedString, Window, div,
     prelude::*, px,
@@ -118,11 +121,15 @@ impl SettingsPage {
         }
 
         if self.monitors.len() > 1 {
-            let main = t(cx, "display_main");
+            let (numbered, main) = (t(cx, "display_n"), t(cx, "display_main"));
+            let words = DisplayWords {
+                numbered: &numbered,
+                main: &main,
+            };
             let options = self
                 .monitors
                 .iter()
-                .map(|m| choice(m.index, monitor_label(m, &main).into()))
+                .map(|m| choice(m.index, monitor_label(m, &self.monitors, &words).into()))
                 .collect();
             let lueur = self.lueur.clone();
             rows.push((
@@ -423,13 +430,14 @@ fn rows_of(
         .collect()
 }
 
-/// A titled group of rows.
+/// A titled group of rows. The heading starts where its card and the
+/// page's title do, and sits nearer its card than the group above it.
 fn group(title: SharedString, rows: Vec<AnyElement>, theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(size::S2))
-        .child(ui::section(title, theme).px(px(size::S1)))
+        .gap(px(size::S3))
+        .child(ui::section(title, theme))
         .child(ui::card(theme).children(rows))
 }
 
@@ -453,7 +461,7 @@ impl Render for SettingsPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(size::S5))
+            .gap(px(size::S6))
             .child(ui::page_title("page-title", t(cx, "nav_settings"), &theme))
             .child(group(t(cx, "mode_ambilight"), ambilight, &theme))
             .when_some(music, |d, rows| {
@@ -476,7 +484,6 @@ impl Render for SettingsPage {
             ))
             .child(
                 div()
-                    .mt(px(size::S6 - size::S5))
                     .flex()
                     .justify_center()
                     .text_size(px(size::T_SM))

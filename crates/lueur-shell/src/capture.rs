@@ -33,6 +33,8 @@ pub mod bench;
 mod clip;
 #[cfg(windows)]
 mod dxgi;
+#[cfg(any(target_os = "linux", test))]
+mod edid;
 #[cfg(windows)]
 mod gdi;
 #[cfg(windows)]
@@ -65,7 +67,12 @@ pub trait FrameSource {
 /// Lightweight description of a monitor for the UI's monitor picker.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MonitorInfo {
+    /// Where the monitor stands in the system's list, which is what the
+    /// configuration keeps of the one picked.
     pub index: usize,
+    /// The name the monitor gives itself, as the system's settings show it
+    /// ("DELL U2720Q"). Empty where the system has none to give: the picker
+    /// then calls it by its number, never by a device path.
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -75,19 +82,56 @@ pub struct MonitorInfo {
 /// Enumerate the connected monitors, in a stable order.
 pub fn list_monitors() -> AppResult<Vec<MonitorInfo>> {
     let monitors = all_monitors()?;
+    let names = own_names(&monitors);
     let mut out = Vec::with_capacity(monitors.len());
-    for (index, m) in monitors.iter().enumerate() {
+    for (index, (m, name)) in monitors.iter().zip(names).enumerate() {
         out.push(MonitorInfo {
             index,
-            name: m
-                .name()
-                .unwrap_or_else(|_| format!("Display {}", index + 1)),
+            name,
             width: m.width().unwrap_or(0),
             height: m.height().unwrap_or(0),
             is_primary: m.is_primary().unwrap_or(index == 0),
         });
     }
     Ok(out)
+}
+
+/// The name each monitor gives itself, in the same order, empty where it
+/// gives none. `xcap` names a monitor by its device path here
+/// (`\\.\DISPLAY1`), which only finds it among the display paths Windows
+/// lists.
+#[cfg(windows)]
+fn own_names(monitors: &[Monitor]) -> Vec<String> {
+    monitors
+        .iter()
+        .map(|monitor| {
+            monitor
+                .name()
+                .ok()
+                .and_then(|device| dxgi::monitor_name(&device))
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// On Linux `xcap` names a monitor by its connector ("DP-1"), which only
+/// finds the EDID the kernel publishes for it (see [`edid`]). A monitor
+/// whose connector `xcap` cannot tell is looked up under no name, and so
+/// gets none.
+#[cfg(target_os = "linux")]
+fn own_names(monitors: &[Monitor]) -> Vec<String> {
+    let connectors: Vec<String> = monitors
+        .iter()
+        .map(|monitor| monitor.name().unwrap_or_default())
+        .collect();
+    edid::names(&connectors)
+}
+
+/// On macOS `xcap` has no name a person would know the monitor by, only a
+/// model number ("Display #1234").
+#[cfg(not(any(windows, target_os = "linux")))]
+fn own_names(monitors: &[Monitor]) -> Vec<String> {
+    vec![String::new(); monitors.len()]
 }
 
 /// Check that a monitor exists at `index` without holding onto it.

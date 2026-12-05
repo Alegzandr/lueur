@@ -39,15 +39,41 @@ pub fn nearest_curve(at: f32) -> usize {
     best
 }
 
-/// A display, as the picker names it: its name, its size, and whether it
-/// is the main one (`main` is that word in the interface language).
-pub fn monitor_label(m: &MonitorInfo, main: &str) -> String {
-    let mut label = format!("{} · {}×{}", m.name, m.width, m.height);
+/// The words the display picker needs, in the interface language.
+pub struct DisplayWords<'a> {
+    /// "Display {n}", for a display the system gives no name for.
+    pub numbered: &'a str,
+    /// Said after the main display.
+    pub main: &'a str,
+}
+
+/// A display as the picker names it, among `all` those listed: the name the
+/// monitor gives itself, as the system's settings show it, its size, and
+/// whether it is the main one. One without a name is called by its number,
+/// and two of the same model are told apart by theirs.
+pub fn monitor_label(m: &MonitorInfo, all: &[MonitorInfo], words: &DisplayWords) -> String {
+    let number = (m.index + 1).to_string();
+    let own = own_name(m);
+    let name = if own.is_empty() {
+        words.numbered.replace("{n}", &number)
+    } else if all.iter().any(|x| x.index != m.index && own_name(x) == own) {
+        format!("{own} ({number})")
+    } else {
+        own.to_string()
+    };
+    let mut label = format!("{name} · {}×{}", m.width, m.height);
     if m.is_primary {
         label.push_str(" · ");
-        label.push_str(main);
+        label.push_str(words.main);
     }
     label
+}
+
+/// The name a monitor gives itself, empty when it gives none. A device
+/// path (`\\.\DISPLAY1`) is no name: it never shows.
+fn own_name(m: &MonitorInfo) -> &str {
+    let name = m.name.trim();
+    if name.starts_with(r"\\") { "" } else { name }
 }
 
 /// The words the sound source picker needs, in the interface language.
@@ -221,15 +247,78 @@ mod tests {
         assert_eq!(chosen_sound(&list, &picked), Some(3));
     }
 
-    #[test]
-    fn the_main_display_says_so() {
-        let m = MonitorInfo {
-            index: 0,
-            name: "DELL".into(),
+    const DISPLAY: DisplayWords = DisplayWords {
+        numbered: "Display {n}",
+        main: "main",
+    };
+
+    fn monitor(index: usize, name: &str, is_primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            index,
+            name: name.into(),
             width: 2560,
             height: 1440,
-            is_primary: true,
+            is_primary,
+        }
+    }
+
+    #[test]
+    fn a_display_is_called_by_its_own_name() {
+        let all = [monitor(0, "DELL U2720Q", true), monitor(1, "LG TV", false)];
+        assert_eq!(
+            monitor_label(&all[0], &all, &DISPLAY),
+            "DELL U2720Q · 2560×1440 · main"
+        );
+        assert_eq!(monitor_label(&all[1], &all, &DISPLAY), "LG TV · 2560×1440");
+    }
+
+    #[test]
+    fn a_display_without_a_name_is_called_by_its_number() {
+        let all = [monitor(0, "", true), monitor(1, "  ", false)];
+        assert_eq!(
+            monitor_label(&all[0], &all, &DISPLAY),
+            "Display 1 · 2560×1440 · main"
+        );
+        assert_eq!(
+            monitor_label(&all[1], &all, &DISPLAY),
+            "Display 2 · 2560×1440"
+        );
+        let words = DisplayWords {
+            numbered: "Écran {n}",
+            main: "principal",
         };
-        assert_eq!(monitor_label(&m, "main"), "DELL · 2560×1440 · main");
+        assert_eq!(
+            monitor_label(&all[0], &all, &words),
+            "Écran 1 · 2560×1440 · principal"
+        );
+    }
+
+    #[test]
+    fn a_device_path_never_shows() {
+        let all = [monitor(0, r"\\.\DISPLAY1", false)];
+        let label = monitor_label(&all[0], &all, &DISPLAY);
+        assert_eq!(label, "Display 1 · 2560×1440");
+        assert!(!label.contains('\\'));
+    }
+
+    #[test]
+    fn two_displays_of_one_model_are_told_apart_by_their_number() {
+        let all = [
+            monitor(0, "DELL U2720Q", false),
+            monitor(1, "DELL U2720Q", true),
+            monitor(2, "", false),
+        ];
+        assert_eq!(
+            monitor_label(&all[0], &all, &DISPLAY),
+            "DELL U2720Q (1) · 2560×1440"
+        );
+        assert_eq!(
+            monitor_label(&all[1], &all, &DISPLAY),
+            "DELL U2720Q (2) · 2560×1440 · main"
+        );
+        assert_eq!(
+            monitor_label(&all[2], &all, &DISPLAY),
+            "Display 3 · 2560×1440"
+        );
     }
 }

@@ -23,8 +23,9 @@ use lueur_core::engine::{Frame, PixelFormat};
 use std::time::{Duration, Instant};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE};
@@ -637,12 +638,56 @@ fn duplicate_hdr(
 /// None where Windows does not say: before Windows 10 1709, or for a display
 /// it does not list.
 fn sdr_white(device: &[u16; 32]) -> Option<f32> {
+    // A cloned display has one source and several panels, each with its own
+    // white; the image is one, so the first panel Windows lists sets it.
+    paths_of(device).iter().find_map(|path| {
+        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            SDRWhiteLevel: 0,
+        };
+        // Windows gives the level in thousandths of 80 nits.
+        (unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } == 0 && white.SDRWhiteLevel > 0)
+            .then(|| white.SDRWhiteLevel as f32 / 1000.0)
+    })
+}
+
+/// The name the monitor on the display named `device` (`\\.\DISPLAY1`) gives
+/// itself, as the Windows settings show it ("DELL U2720Q"). None where it
+/// gives none, which is common for a laptop's own panel, or for a display
+/// Windows does not list. Of a cloned display's panels, the first one named.
+pub(super) fn monitor_name(device: &str) -> Option<String> {
+    paths_of(&wide_name(device)?).iter().find_map(|path| {
+        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            ..Default::default()
+        };
+        if unsafe { DisplayConfigGetDeviceInfo(&mut target.header) } != 0 {
+            return None;
+        }
+        own_name(&target.monitorFriendlyDeviceName)
+    })
+}
+
+/// The active display paths whose source is the display named `device`. A
+/// path joins a source, which DXGI and GDI name, to a target, the panel.
+/// Empty where Windows does not say.
+fn paths_of(device: &[u16; 32]) -> Vec<DISPLAYCONFIG_PATH_INFO> {
     let (mut path_count, mut mode_count) = (0u32, 0u32);
     let sized = unsafe {
         GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
     };
     if sized != ERROR_SUCCESS {
-        return None;
+        return Vec::new();
     }
     let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
     let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
@@ -657,15 +702,10 @@ fn sdr_white(device: &[u16; 32]) -> Option<f32> {
         )
     };
     if queried != ERROR_SUCCESS {
-        return None;
+        return Vec::new();
     }
     paths.truncate(path_count as usize);
-
-    // A path joins the source DXGI names to the target, the panel, whose
-    // white it is. A cloned display has one source and several panels,
-    // each with its own white; the image is one, so the first panel Windows
-    // lists sets it.
-    paths.iter().find_map(|path| {
+    paths.retain(|path| {
         let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
             header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
                 r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
@@ -675,24 +715,33 @@ fn sdr_white(device: &[u16; 32]) -> Option<f32> {
             },
             viewGdiDeviceName: [0; 32],
         };
-        if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0
-            || !same_name(&source.viewGdiDeviceName, device)
-        {
+        let found = unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } == 0;
+        found && same_name(&source.viewGdiDeviceName, device)
+    });
+    paths
+}
+
+/// A display's device name as the NUL-terminated wide string Windows
+/// compares it in. None for a name too long to be one.
+fn wide_name(device: &str) -> Option<[u16; 32]> {
+    let mut wide = [0u16; 32];
+    for (at, unit) in device.encode_utf16().enumerate() {
+        // The last place stays the terminator.
+        if at == wide.len() - 1 {
             return None;
         }
-        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
-            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
-                size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
-                adapterId: path.targetInfo.adapterId,
-                id: path.targetInfo.id,
-            },
-            SDRWhiteLevel: 0,
-        };
-        // Windows gives the level in thousandths of 80 nits.
-        (unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } == 0 && white.SDRWhiteLevel > 0)
-            .then(|| white.SDRWhiteLevel as f32 / 1000.0)
-    })
+        wide[at] = unit;
+    }
+    Some(wide)
+}
+
+/// A monitor's name out of the NUL-terminated wide string Windows fills.
+/// None when it is empty: the monitor did not say what it is called.
+fn own_name(raw: &[u16]) -> Option<String> {
+    let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+    let name = String::from_utf16_lossy(&raw[..end]);
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Two NUL-terminated wide strings, compared up to their terminators.
@@ -756,6 +805,50 @@ mod tests {
                 .is_some_and(|t| t.format == DXGI_FORMAT_R16G16B16A16_FLOAT),
             sdr_white(&session.display).map(|w| w * 80.0)
         );
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0, 0x41]).collect()
+    }
+
+    #[test]
+    fn a_monitor_is_called_by_the_name_it_gives() {
+        // What follows the terminator is whatever was in the buffer.
+        assert_eq!(
+            own_name(&wide("DELL U2720Q")).as_deref(),
+            Some("DELL U2720Q")
+        );
+        assert_eq!(
+            own_name(&wide(" LG ULTRAGEAR ")).as_deref(),
+            Some("LG ULTRAGEAR")
+        );
+        // A laptop's own panel often gives no name at all.
+        assert_eq!(own_name(&wide("")), None);
+        assert_eq!(own_name(&[0; 64]), None);
+    }
+
+    #[test]
+    fn a_device_name_is_compared_as_windows_writes_it() {
+        let a = wide_name(r"\\.\DISPLAY1").expect("fits");
+        let mut b = [0u16; 32];
+        for (i, unit) in r"\\.\DISPLAY1".encode_utf16().enumerate() {
+            b[i] = unit;
+        }
+        assert!(same_name(&a, &b));
+        assert!(!same_name(&a, &wide_name(r"\\.\DISPLAY10").expect("fits")));
+        assert_eq!(wide_name(&"x".repeat(32)), None);
+    }
+
+    /// The names of the real displays, as the Settings page lists them.
+    /// Needs a desktop session, so it only runs on request:
+    /// `cargo test -p lueur-shell monitor_names -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn monitor_names() {
+        for m in xcap::Monitor::all().expect("monitors") {
+            let device = m.name().expect("name");
+            println!("{device}: {:?}", monitor_name(&device));
+        }
     }
 
     #[test]
