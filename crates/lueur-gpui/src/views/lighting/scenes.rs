@@ -4,7 +4,7 @@
 //! place, with an undo after.
 
 use super::LightingPage;
-use super::controls::{Kind, btn, group_title, lamp, picture};
+use super::controls::{FRAME, Kind, RING, btn, group_title, lamp, picture};
 use super::lights::columns;
 use super::model::{Look, Room, distinct_looks, scene_named};
 use crate::i18n::{fill, t};
@@ -196,7 +196,6 @@ impl LightingPage {
                 )
                 .child(
                     div()
-                        .px(px(size::S1))
                         .text_size(px(size::T_SM))
                         .text_color(theme.text_3)
                         .child(hint),
@@ -215,7 +214,7 @@ impl LightingPage {
                 .items_center()
                 .gap(px(size::S3))
                 .w_full()
-                .p(px(5.0))
+                .p(px(FRAME - 1.0))
                 .pr(px(size::S4))
                 .rounded(px(size::R_LG))
                 .border_1()
@@ -231,7 +230,7 @@ impl LightingPage {
                         .flex()
                         .gap(px(2.0))
                         .children(now_looks.iter().map(|look| {
-                            picture(look.picture, Rc::new(Cell::new(1.0)), look.tint, 6.0)
+                            picture(look.picture, Rc::new(Cell::new(1.0)), look.tint, size::R_MD)
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
@@ -250,7 +249,7 @@ impl LightingPage {
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(size::T_MD))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text)
                                 .child(ui::icon("plus", 13.0, false, theme.text_2))
                                 .child(save_label.clone()),
@@ -292,8 +291,6 @@ impl LightingPage {
                         .pr(px(size::S2))
                         .rounded(px(size::R_LG))
                         .bg(theme.material)
-                        .border_1()
-                        .border_color(theme.separator)
                         // Escape keeps the scene.
                         .on_key_down(move |e: &KeyDownEvent, window, cx| {
                             if e.keystroke.key == "escape" {
@@ -305,7 +302,7 @@ impl LightingPage {
                             div()
                                 .truncate()
                                 .text_size(px(size::T_MD))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text)
                                 .child(ask),
                         )
@@ -343,7 +340,7 @@ impl LightingPage {
             let is_pending = pending.as_deref() == Some(scene.id.as_str());
             let disabled = busy && !is_pending;
             let slices = looks[i].iter().map(|look| {
-                picture(look.picture, Rc::new(Cell::new(1.0)), look.tint, 6.0)
+                picture(look.picture, Rc::new(Cell::new(1.0)), look.tint, size::R_MD)
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -380,15 +377,16 @@ impl LightingPage {
                     .group(group.clone())
                     .relative()
                     .rounded(px(size::R_LG))
+                    // The card is told from the ground by its fill alone.
                     .bg(theme.material)
                     // Showing now: an amber ring and a lamp, not the colour
-                    // alone.
-                    .map(|d| {
-                        if on {
-                            d.border_2().border_color(theme.active)
-                        } else {
-                            d.border_1().border_color(theme.separator)
-                        }
+                    // alone. The ring's room is kept, clear, on the others,
+                    // so a card does not move when the room comes to show it.
+                    .border(px(RING))
+                    .border_color(if on {
+                        theme.active
+                    } else {
+                        gpui::transparent_black()
                     })
                     .child(
                         ui::pressable(("scene-recall", i), theme)
@@ -398,11 +396,11 @@ impl LightingPage {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(7.0))
-                            .pt(px(5.0))
-                            .px(px(5.0))
-                            .pb(px(9.0))
-                            .rounded(px(size::R_LG))
+                            .gap(px(size::S2))
+                            .pt(px(FRAME - RING))
+                            .px(px(FRAME - RING))
+                            .pb(px(size::S2))
+                            .rounded(px(size::R_LG - RING))
                             .when(disabled, |d| d.opacity(0.6).cursor_default())
                             .when(!disabled, |d| {
                                 d.hover(|s| s.bg(theme.material_hover))
@@ -418,9 +416,9 @@ impl LightingPage {
                                     .items_center()
                                     .gap(px(6.0))
                                     .min_w_0()
-                                    .px(px(4.0))
+                                    .px(px(size::S1))
                                     .text_size(px(size::T_MD))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text)
                                     .when(on, |d| d.child(lamp(6.0, theme)))
                                     .child(div().min_w_0().truncate().child(name.clone())),
@@ -472,7 +470,6 @@ impl LightingPage {
             let count = (folded && !scenes.is_empty()).then(|| {
                 div()
                     .text_size(px(size::T_SM))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_3)
                     .child(scenes.len().to_string())
             });
@@ -516,7 +513,6 @@ impl LightingPage {
                 .role(Role::Group)
                 .aria_label(title)
                 .flex()
-                .px(px(size::S1))
                 .child(fold)
                 .into_any_element();
         }
@@ -533,8 +529,7 @@ impl LightingPage {
                     .justify_between()
                     .gap(px(size::S3))
                     .min_h(px(28.0))
-                    .px(px(size::S1))
-                    .pb(px(size::S2))
+                    .pb(px(super::HEADING_BELOW))
                     .child(fold)
                     .children(head_button),
             )

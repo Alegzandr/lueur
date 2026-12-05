@@ -152,7 +152,6 @@ impl RoomPage {
         };
         let page = cx.entity().downgrade();
         let stage_page = page.clone();
-        let surface = theme.surface;
 
         div()
             .id("room-plan")
@@ -199,14 +198,15 @@ impl RoomPage {
                     .right_0()
                     .flex()
                     .justify_center()
+                    // A hint, not a control: a quiet line with no edge. The
+                    // plate under it is the well's own colour, only there
+                    // so the grid's dots do not run through the words.
                     .child(
                         div()
-                            .px(px(10.0))
-                            .py(px(3.0))
-                            .rounded_full()
-                            .bg(surface.opacity(0.85))
-                            .border_1()
-                            .border_color(theme.separator)
+                            .px(px(sz::S2))
+                            .py(px(2.0))
+                            .rounded(px(sz::R_SM))
+                            .bg(colors.bg.opacity(0.85))
                             .text_size(px(sz::T_XS))
                             .text_color(theme.text_3)
                             .child(t(cx, "plan_help")),

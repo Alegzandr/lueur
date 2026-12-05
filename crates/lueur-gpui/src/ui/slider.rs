@@ -191,8 +191,6 @@ impl Slider {
                         .size(px(thumb))
                         .rounded_full()
                         .bg(gpui::white())
-                        .border_1()
-                        .border_color(theme.line_strong)
                         .shadow_sm(),
                 )
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {
@@ -283,15 +281,21 @@ impl Slider {
                 )
             });
 
+        // The value and the reset mark stand on the track's line, not on
+        // the middle of the track and the words under its ends.
+        let line = thumb + 4.0;
         div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(size::S3))
             .min_w(px(160.0))
             .child(control)
             .child(
                 div()
                     .min_w(px(44.0))
+                    .h(px(line))
+                    .flex()
+                    .items_center()
                     .text_size(px(size::T_SM))
                     .text_color(theme.text_2)
                     .font_weight(FontWeight::MEDIUM)
@@ -308,9 +312,11 @@ impl Slider {
                     .role(Role::Button)
                     .aria_label(reset_label.clone())
                     .tooltip(crate::ui::tip(reset_label))
+                    .mt(px((line - 18.0) / 2.0))
                     .p(px(3.0))
                     .rounded(px(size::R_SM))
                     .hover(|s| s.bg(theme.surface_hover))
+                    .active(|s| s.bg(theme.surface_pressed))
                     .child(icon("reset", 12.0, false, theme.text_3))
                     .on_click(move |_, window, cx| reset(target, window, cx)),
                 )

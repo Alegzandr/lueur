@@ -86,15 +86,16 @@ fn zone_words(edge: ScreenEdge, cx: &App) -> String {
     )
 }
 
-/// A group's title over its card, with how many it holds.
+/// A group's title over its card, with how many it holds. It starts on the
+/// card's left edge, which is the page title's too, and sits closer to its
+/// card than to the group above.
 fn group_title(text: SharedString, count: Option<usize>, theme: &Theme) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(6.0))
         .min_h(px(24.0))
-        .ml(px(size::S1))
-        .mb(px(size::S2))
+        .mb(px(size::S3))
         .child(ui::section(text, theme))
         .when_some(count, |d, n| {
             d.child(
@@ -106,7 +107,7 @@ fn group_title(text: SharedString, count: Option<usize>, theme: &Theme) -> Div {
                     .bg(theme.surface_hover)
                     .text_color(theme.text_2)
                     .text_size(px(size::T_XS))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -115,7 +116,8 @@ fn group_title(text: SharedString, count: Option<usize>, theme: &Theme) -> Div {
         })
 }
 
-/// The small square that holds a row's mark.
+/// The small square that holds a row's mark, told from its card by its
+/// fill alone.
 fn mark(child: impl IntoElement, theme: &Theme) -> Div {
     div()
         .size(px(26.0))
@@ -123,10 +125,8 @@ fn mark(child: impl IntoElement, theme: &Theme) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.0))
+        .rounded(px(size::R_MD))
         .bg(theme.surface_2)
-        .border_1()
-        .border_color(theme.separator)
         .child(child)
 }
 
@@ -309,7 +309,7 @@ impl RoomPage {
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(size::T_XS))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.glow_text)
                                 .child(div().size(px(6.0)).rounded_full().bg(theme.glow))
                                 .child(t(cx, "no_bulb")),
@@ -399,13 +399,13 @@ impl RoomPage {
             .child(ui::card(theme).p(px(3.0)).children(lights))
             .child(
                 div()
-                    .mt(px(size::S5))
+                    .mt(px(size::S6))
                     .child(group_title(t(cx, "plan_screen"), None, theme))
                     .child(ui::card(theme).p(px(3.0)).child(screen)),
             )
             .child(
                 div()
-                    .mt(px(size::S5))
+                    .mt(px(size::S6))
                     .child(group_title(t(cx, "walls_title"), None, theme))
                     .child(walls),
             )
@@ -681,20 +681,18 @@ impl RoomPage {
     }
 
     /// The name of the screen or a corner, where the focus lands on a pick.
+    /// It is the heading of the card under it, so it looks like the page's
+    /// other section headings and starts on the card's left edge.
     fn heading(&self, text: impl Into<SharedString>, theme: &Theme) -> AnyElement {
         let text = text.into();
-        div()
+        ui::section(text.clone(), theme)
             .id("room-heading")
             .track_focus(&self.heading_focus)
             .role(Role::Heading)
             .aria_level(2)
-            .aria_label(text.clone())
-            .mb(px(size::S4))
-            .ml(px(size::S2))
-            .text_size(px(size::T_LG))
-            .font_weight(FontWeight::BOLD)
-            .text_color(theme.text)
-            .child(text)
+            .aria_label(text)
+            .mt(px(size::S1))
+            .mb(px(size::S3))
             .into_any_element()
     }
 
@@ -770,7 +768,7 @@ impl RoomPage {
                 .items_center()
                 .gap(px(6.0))
                 .text_size(px(size::T_SM))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_2)
                 .child(letter)
                 .child(div().flex_1().min_w_0().child(input))
@@ -842,7 +840,6 @@ impl RoomPage {
                 .justify_center()
                 .gap(px(6.0))
                 .text_size(px(size::T_SM))
-                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_2)
                 .child(zone_badge(m.edge, !light.enabled, 15.0, colors, theme, cx))
                 .child(says)
@@ -924,7 +921,7 @@ impl RoomPage {
                     .child(
                         div()
                             .text_size(px(size::T_LG))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text)
                             .child(pct(lang, v)),
                     )
@@ -1154,11 +1151,7 @@ impl RoomPage {
                     )
                     .child(self.exact(scr.center, scr.width, theme, cx)),
             )
-            .child(
-                hint(t(cx, "screen_hint"), theme)
-                    .mx(px(size::S1))
-                    .mt(px(size::S3)),
-            )
+            .child(hint(t(cx, "screen_hint"), theme).mt(px(size::S3)))
             .into_any_element()
     }
 

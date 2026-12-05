@@ -11,6 +11,10 @@ use crate::theme::{Theme, size};
 use crate::ui;
 use gpui::{AnyElement, Context, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
 
+/// The line height of the two lines under the heading: tight, so that they
+/// stand 4px apart and read as one block with it.
+const LINE: f32 = 18.0;
+
 impl LightingPage {
     /// The settings' heading: what they go to, what it does now, and, for a
     /// single light, the way back to the whole room.
@@ -50,21 +54,21 @@ impl LightingPage {
                 .items_center()
                 .gap(px(6.0))
                 .text_size(px(size::T_SM))
+                .line_height(px(LINE))
                 .text_color(if live { theme.glow_text } else { theme.text_2 })
                 .child(
                     div()
                         .text_color(theme.text_3)
                         .child(SharedString::from(now.trim_end().to_string())),
                 )
-                .when(live, |d| {
-                    d.font_weight(FontWeight::MEDIUM).child(lamp(6.0, theme))
-                })
+                .when(live, |d| d.child(lamp(6.0, theme)))
                 .child(text)
         });
         // The whole room with several lights: say once how to set one alone.
         let hint = (open.is_none() && bound.len() > 1).then(|| {
             div()
                 .text_size(px(size::T_SM))
+                .line_height(px(LINE))
                 .text_color(theme.text_3)
                 .child(t(cx, "light_settings_hint"))
         });
@@ -80,13 +84,14 @@ impl LightingPage {
                 .on_click(move |_, _, cx| lueur.update(cx, |l, cx| l.pick_room(cx)))
         });
 
+        // One block: the heading, then what it does now and the hint close
+        // under it, so the three read as one thing over the modes.
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap(px(size::S1))
-            .px(px(size::S1))
-            .mb(px(size::S5))
+            .mb(px(super::HEADING_BELOW))
             .children(back)
             .child(
                 div()
@@ -104,7 +109,7 @@ impl LightingPage {
                             .min_w_0()
                             .truncate()
                             .text_size(px(size::T_LG))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(name),
                     ),

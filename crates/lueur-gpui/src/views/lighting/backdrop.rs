@@ -1,26 +1,25 @@
 //! The two backdrops under the window: behind Lighting, a pool of light
 //! per light where it stands, in the colour it was last sent; behind the
-//! other pages, the room's photograph as its lights make it now.
+//! other pages, the light of the room as its lights make it now.
 //!
-//! The pools are worked out as the Tauri versions' shader worked them out
-//! (see `glow.rs`) and stepped once per frame the screen shows. GPUI has no
-//! blur filter: the photograph is drawn several times, a little apart and
-//! each fainter, which averages it into a blur; on paper a wash of the
-//! ground then lifts it to a high key, as the stylesheet's filter did.
+//! The pools are worked out in `glow.rs` and stepped once per frame the
+//! screen shows. GPUI has no blur filter, so the room's photographs are
+//! blurred ahead of time (`assets/modes/soft/`, see `SOFT` below) and only
+//! their light is kept here: a small image the GPU stretches over the top of
+//! the window with bilinear filtering.
 
-use super::controls::photo;
 use super::glow;
 use super::model::{Doing, Look, Room, kelvin_rgb, seen_from, tint_rgb};
 use crate::state::{Lueur, View};
 use crate::theme::{Theme, theme};
 use gpui::{
-    Animation, AnimationExt, Bounds, Context, Corners, Entity, Hsla, IntoElement, Render,
-    RenderImage, Rgba, Task, Window, div, ease_in_out, linear_color_stop, linear_gradient, point,
-    prelude::*, px, size,
+    Animation, AnimationExt, Bounds, Context, Corners, Entity, Hsla, ImgResourceLoader,
+    IntoElement, Pixels, Render, RenderImage, Resource, SharedString, Task, Window, div,
+    ease_in_out, point, prelude::*, px, relative, size,
 };
 use lueur_shell::runner::Glow;
 use lueur_shell::service;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -49,7 +48,7 @@ pub struct GlowBackdrop {
     /// The glow as last worked out, and for which page size.
     image: Option<(Arc<RenderImage>, (f32, f32))>,
     /// Glow images replaced since the last paint, to free on the GPU.
-    stale: Rc<std::cell::RefCell<Vec<Arc<RenderImage>>>>,
+    stale: Rc<RefCell<Vec<Arc<RenderImage>>>>,
     /// The dither laid over the glow (see `glow::noise`).
     noise: Arc<RenderImage>,
 }
@@ -159,7 +158,7 @@ impl GlowBackdrop {
                     y: sy,
                 });
                 // A frame swells in quickly and ebbs a little slower: the beat
-                // still shows, but a pool this large never flashes on screen.
+                // still shows, but a pool never flashes on screen.
                 // Set by hand, it fades gently. Reduced motion only drifts.
                 let tau = if still {
                     1.5
@@ -204,16 +203,6 @@ impl GlowBackdrop {
         let t = (self.born.elapsed().as_secs_f32() / 0.6).min(1.0);
         1.0 - (1.0 - t).powi(3)
     }
-}
-
-fn colour(rgb: [f32; 3], a: f32) -> Hsla {
-    Rgba {
-        r: rgb[0] / 255.0,
-        g: rgb[1] / 255.0,
-        b: rgb[2] / 255.0,
-        a,
-    }
-    .into()
 }
 
 impl Render for GlowBackdrop {
@@ -355,16 +344,186 @@ impl Render for GlowBackdrop {
     }
 }
 
-/// One room photograph shown, and since when, so a new one dissolves in.
+/// How much of the window's height the room's light reaches from the top
+/// before it is gone: the cards further down stand on plain ground.
+const REACH: f32 = 0.48;
+
+/// How opaque the brightest white of a photograph is at the top of the
+/// window, before `CONTRAST` holds it back. A dim room (the night light)
+/// shows by this alone; a bright one is held back further.
+const STRENGTH: f32 = 0.6;
+
+/// The contrast the faintest text (`text_3`) keeps over the brightest place
+/// of the backdrop, as WCAG counts it. The titles and the headings, in
+/// `text`, keep far more.
+const CONTRAST: f32 = 4.6;
+
+/// The share of a photograph, from its top, that the backdrop shows: the
+/// wall and the lamps, not the floor under them.
+const ROWS: f32 = 0.75;
+
+/// How much of a light set by hand's colour the neutral room takes.
+const TINT: f32 = 0.45;
+
+/// The blurred copy of a room photograph, `modes/soft/` beside `modes/`.
+///
+/// Each is its photograph brought down to 128 × 80 pixels and blurred until
+/// no shape in it can be told (a Gaussian of 10 pixels, a twelfth of its
+/// width), kept without loss so that no block of a codec shows once it is
+/// stretched over the window:
+///
+/// ```text
+/// ffmpeg -i modes/NAME.webp \
+///   -vf "scale=128:80:flags=area,gblur=sigma=10:steps=6,format=rgb24" \
+///   -c:v libwebp -lossless 1 modes/soft/NAME.webp
+/// ```
+fn soft(picture: &str) -> SharedString {
+    match picture.rsplit_once('/') {
+        Some((folder, name)) => format!("{folder}/soft/{name}").into(),
+        None => format!("soft/{picture}").into(),
+    }
+}
+
+fn rgb_of(colour: Hsla) -> [f32; 3] {
+    let c = colour.to_rgb();
+    [c.r, c.g, c.b]
+}
+
+/// The relative luminance of an sRGB colour, as WCAG counts contrast.
+fn luminance(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The brightest the backdrop may make the ground for `text_3` to keep
+/// `CONTRAST` over it.
+fn ceiling(theme: &Theme) -> f32 {
+    (luminance(rgb_of(theme.text_3)) + 0.05) / CONTRAST - 0.05
+}
+
+/// The light of a blurred photograph (`photo`, BGRA, `pw` × `ph`), as BGRA
+/// pixels with straight alpha to lay over the `ground`, and their size.
+///
+/// Only light is kept: a place is as opaque as it is bright, so the dark
+/// shapes of the room (the television, the sideboard) leave the ground
+/// plain instead of staining it. The light is whole at the top and fades
+/// down to nothing along a smooth curve, level at both ends, so no line
+/// shows where it stops. The whole picture is then dimmed until its
+/// brightest place leaves the ground under `ceiling`.
+///
+/// The image is drawn without its outermost pixels (see `stretched`), so the
+/// fade ends on the last row but one.
+fn spill(
+    photo: &[u8],
+    (pw, ph): (u32, u32),
+    tint: Option<[u8; 3]>,
+    ground: [f32; 3],
+    ceiling: f32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    if pw < 3 || ph < 4 || photo.len() < (pw * ph * 4) as usize {
+        return None;
+    }
+    let rows = ((ph as f32 * ROWS).round() as u32).clamp(4, ph);
+    let tint = tint.map(|t| t.map(|c| f32::from(c) / 255.0));
+    let mut texels = Vec::with_capacity((pw * rows) as usize);
+    for y in 0..rows {
+        let t = ((y as f32 - 0.5) / (rows as f32 - 2.5)).clamp(0.0, 1.0);
+        let fade = 1.0 - t * t * (3.0 - 2.0 * t);
+        for x in 0..pw {
+            let i = ((y * pw + x) * 4) as usize;
+            let mut rgb = [photo[i + 2], photo[i + 1], photo[i]].map(|c| f32::from(c) / 255.0);
+            // GPUI has no colour blend mode: the colour of a light set by
+            // hand is mixed into the neutral room.
+            if let Some(tint) = tint {
+                for (c, t) in rgb.iter_mut().zip(tint) {
+                    *c += (t - *c) * TINT;
+                }
+            }
+            let brightness = rgb[0].max(rgb[1]).max(rgb[2]);
+            texels.push((rgb, STRENGTH * fade * brightness));
+        }
+    }
+    // The ground under the brightest place, with the light dimmed to `gain`.
+    // GPUI lays an image over the ground by its alpha on the sRGB values.
+    let brightest = |gain: f32| {
+        texels
+            .iter()
+            .map(|&(rgb, a)| {
+                let a = a * gain;
+                luminance([0, 1, 2].map(|k| ground[k] + (rgb[k] - ground[k]) * a))
+            })
+            .fold(0.0f32, f32::max)
+    };
+    let mut gain = 1.0;
+    if brightest(gain) > ceiling {
+        let (mut low, mut high) = (0.0f32, 1.0f32);
+        for _ in 0..16 {
+            let mid = (low + high) / 2.0;
+            if brightest(mid) > ceiling {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        gain = low;
+    }
+    let mut out = Vec::with_capacity(texels.len() * 4);
+    for (rgb, a) in texels {
+        let [r, g, b] = rgb.map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
+        let alpha = ((a * gain).clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.extend_from_slice(&[b, g, r, alpha]);
+    }
+    Some((pw, rows, out))
+}
+
+/// Paints `image` stretched over `bounds`, all but its outermost pixels.
+///
+/// The GPU filters between the centres of neighbouring pixels, and at an
+/// image's very edge its neighbour is whatever lies beside it in the atlas.
+/// Stretched this far, that half pixel would be a visible strip, so the
+/// image is laid one pixel wider than `bounds` on every side and cut there.
+/// GPUI rounds the cut to whole pixels of the image: one whole pixel is
+/// exact.
+fn stretched(bounds: Bounds<Pixels>, image: Arc<RenderImage>, window: &mut Window) {
+    let frame = image.size(0);
+    let (iw, ih) = (
+        u32::from(frame.width) as f32,
+        u32::from(frame.height) as f32,
+    );
+    if iw <= 2.0 || ih <= 2.0 {
+        return;
+    }
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (tx, ty) = (bw / (iw - 2.0), bh / (ih - 2.0));
+    let whole = Bounds::new(
+        point(bounds.origin.x - px(tx), bounds.origin.y - px(ty)),
+        size(px(bw + 2.0 * tx), px(bh + 2.0 * ty)),
+    );
+    let _ = window.paint_image(bounds, whole, Corners::default(), image, 0, false);
+}
+
+/// One look of the room shown, so a new one dissolves in over it.
 struct Layer {
     id: u64,
     look: Look,
+    /// Its light, once its photograph is read.
+    image: Option<Arc<RenderImage>>,
 }
 
 pub struct RoomBackdrop {
     lueur: Entity<Lueur>,
     layers: Vec<Layer>,
     next: u64,
+    /// The images of looks no longer shown, to free on the GPU.
+    stale: Rc<RefCell<Vec<Arc<RenderImage>>>>,
+    /// The dither laid over the light (see `glow::noise`).
+    noise: Arc<RenderImage>,
     _settle: Option<Task<()>>,
 }
 
@@ -375,6 +534,9 @@ impl RoomBackdrop {
             lueur,
             layers: Vec::new(),
             next: 0,
+            stale: Rc::default(),
+            noise: bgra_image(glow::NOISE_SIDE, glow::NOISE_SIDE, glow::noise())
+                .expect("the dither tile has its own size"),
             _settle: None,
         };
         this.follow(cx);
@@ -402,29 +564,44 @@ impl RoomBackdrop {
         best.map_or_else(|| Look::of(&Doing::Off), |(l, _)| l.clone())
     }
 
-    /// A new look fades in over the one before, which goes once covered.
+    /// Stops showing the layers before `id`.
+    fn retire(&mut self, id: u64) {
+        let mut stale = self.stale.borrow_mut();
+        self.layers.retain_mut(|layer| {
+            if layer.id >= id {
+                return true;
+            }
+            stale.extend(layer.image.take());
+            false
+        });
+    }
+
+    /// A new look dissolves in while the one before dissolves out, which
+    /// goes once the new one is whole.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let look = self.look(cx);
         if self.layers.last().is_some_and(|l| l.look.key == look.key) {
             return;
         }
+        // Only the look shown last stays under the new one.
+        let last = self.layers.last().map_or(0, |l| l.id);
+        self.retire(last);
         self.next += 1;
-        let layer = Layer {
-            id: self.next,
+        let id = self.next;
+        self.layers.push(Layer {
+            id,
             look,
-        };
-        if cx.reduce_motion() || self.layers.is_empty() {
-            self.layers = vec![layer];
-        } else {
-            let last = self.layers.pop();
-            self.layers = last.into_iter().chain([layer]).collect();
-            let id = self.next;
+            image: None,
+        });
+        if cx.reduce_motion() {
+            self.retire(id);
+        } else if self.layers.len() > 1 {
             self._settle = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(720))
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    this.layers.retain(|l| l.id >= id);
+                    this.retire(id);
                     cx.notify();
                 });
             }));
@@ -433,99 +610,166 @@ impl RoomBackdrop {
     }
 }
 
-/// One photograph, out of focus by `blur` pixels: drawn at the centre and
-/// on three rings around it, each copy fainter than the ones under it, so
-/// the copies average out.
-fn blurred(path: &'static str, blur: f32) -> gpui::Div {
-    let mut offsets = vec![(0.0, 0.0)];
-    for ring in [0.34, 0.67, 1.0] {
-        for i in 0..8 {
-            let a = i as f32 * std::f32::consts::FRAC_PI_4 + ring * 1.2;
-            offsets.push((a.cos() * blur * ring, a.sin() * blur * ring));
-        }
-    }
-    let zoom = Rc::new(Cell::new(1.06 + blur / 400.0));
-    div()
-        .absolute()
-        .inset_0()
-        .children(offsets.into_iter().enumerate().map(|(k, offset)| {
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(1.0 / (k as f32 + 1.0))
-                .child(
-                    photo(path, zoom.clone(), 0.62, offset, 0.0)
-                        .absolute()
-                        .size_full(),
-                )
-        }))
-}
-
 impl Render for RoomBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme: Theme = *theme(cx);
-        let height = (f32::from(window.viewport_size().height) * 0.62).min(560.0);
-        // The room in the dark, a little out of focus.
-        let (opacity, blur) = (0.62, 6.0);
+        let (ground, ceiling) = (rgb_of(theme.bg), ceiling(&theme));
+        // A look's light is worked out once, when its photograph is read.
+        for layer in self.layers.iter_mut().filter(|l| l.image.is_none()) {
+            let source = Resource::Embedded(soft(layer.look.picture));
+            if let Some(Ok(photo)) = window.use_asset::<ImgResourceLoader>(&source, cx) {
+                let frame = photo.size(0);
+                layer.image = photo
+                    .as_bytes(0)
+                    .and_then(|bytes| {
+                        spill(
+                            bytes,
+                            (u32::from(frame.width), u32::from(frame.height)),
+                            layer.look.tint,
+                            ground,
+                            ceiling,
+                        )
+                    })
+                    .and_then(|(w, h, pixels)| bgra_image(w, h, pixels));
+            }
+        }
         let n = self.layers.len();
-        let layers = self.layers.iter().enumerate().map(|(i, layer)| {
-            let picture = blurred(layer.look.picture, blur).when_some(layer.look.tint, |d, c| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(colour(c.map(f32::from), 0.45)),
-                )
-            });
-            if i + 1 == n && n > 1 {
-                picture
+        let newest = self.layers.last().map_or(0, |l| l.id);
+        let layers: Vec<_> = self
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, layer)| {
+                let image = layer.image.clone();
+                let light = div().absolute().inset_0().child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            if let Some(image) = image {
+                                stretched(bounds, image, window);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                );
+                if n < 2 {
+                    return light.into_any_element();
+                }
+                // The two lights are see-through, so the old one leaves as
+                // the new one comes: left whole under it, it would go all
+                // at once when the dissolve ends.
+                let coming = i + 1 == n;
+                light
                     .with_animation(
-                        ("room-layer", layer.id),
+                        (if coming { "room-in" } else { "room-out" }, newest),
                         Animation::new(Duration::from_millis(700)).with_easing(ease_in_out),
-                        |d, t| d.opacity(t),
+                        move |d, t| d.opacity(if coming { t } else { 1.0 - t }),
                     )
                     .into_any_element()
-            } else {
-                picture.into_any_element()
-            }
-        });
-        let bg = theme.bg;
+            })
+            .collect();
+        // The light spans few of the 256 levels a screen shows: the same
+        // dither as over the glow scatters its steps.
+        let noise = self.noise.clone();
+        let stale = self.stale.clone();
+        let dither = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let side = glow::NOISE_SIDE as f32 / window.scale_factor();
+                let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let cols = (f32::from(bounds.size.width) / side).ceil() as i32;
+                let rows = (f32::from(bounds.size.height) / side).ceil() as i32;
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let tile = Bounds::new(
+                            point(px(ox + col as f32 * side), px(oy + row as f32 * side)),
+                            size(px(side), px(side)),
+                        );
+                        let _ = window.paint_image(
+                            bounds,
+                            tile,
+                            Corners::default(),
+                            noise.clone(),
+                            0,
+                            false,
+                        );
+                    }
+                }
+                // The looks no longer shown are no longer drawn.
+                for old in stale.borrow_mut().drain(..) {
+                    let _ = window.drop_image(old);
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+        // From the window's top edge and its left one, under the navigation
+        // too.
         div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
-            .h(px(height))
+            .h(relative(REACH))
             .overflow_hidden()
-            .child(div().absolute().inset_0().opacity(opacity).children(layers))
-            // Gone by the time the cards gather: the page's own ground below.
-            // A veil from the very top, so the title and the small text over
-            // the photograph's brightest part keep their contrast.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(gpui::relative(0.45))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(bg.opacity(0.35), 0.0),
-                        linear_color_stop(bg.opacity(0.55), 1.0),
-                    )),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(gpui::relative(0.45))
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(bg.opacity(0.55), 0.0),
-                        linear_color_stop(bg, 1.0),
-                    )),
-            )
+            .children(layers)
+            .child(dither)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GROUND: [f32; 3] = [0.09, 0.09, 0.09];
+
+    /// A photograph of one colour, 16 × 12, as BGRA.
+    fn plain(rgb: [u8; 3]) -> Vec<u8> {
+        [rgb[2], rgb[1], rgb[0], 255].repeat(16 * 12)
+    }
+
+    #[test]
+    fn the_soft_copy_sits_beside_its_photograph() {
+        assert_eq!(soft("modes/relax.webp").as_ref(), "modes/soft/relax.webp");
+    }
+
+    #[test]
+    fn every_look_has_its_soft_copy() {
+        use gpui::AssetSource;
+        let photographs = crate::assets::Assets.list("modes/").unwrap();
+        let mut seen = 0;
+        for path in photographs.iter().filter(|p| !p.contains("/soft/")) {
+            let soft = soft(path);
+            assert!(
+                crate::assets::Assets.load(&soft).unwrap().is_some(),
+                "{soft}"
+            );
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn a_bright_room_is_held_under_the_ceiling() {
+        let ceiling = 0.025;
+        let (w, h, light) = spill(&plain([255, 255, 255]), (16, 12), None, GROUND, ceiling)
+            .expect("a photograph this size has light");
+        assert_eq!((w, h), (16, 9));
+        let top = f32::from(light[3]) / 255.0;
+        assert!(top > 0.0 && top < STRENGTH, "held back: {top}");
+        let lit = luminance(GROUND.map(|g| g + (1.0 - g) * top));
+        assert!(lit <= ceiling + 0.001, "{lit}");
+    }
+
+    #[test]
+    fn the_light_is_gone_by_the_last_rows_and_darkness_shows_nothing() {
+        let (w, h, light) =
+            spill(&plain([255, 160, 60]), (16, 12), None, GROUND, 1.0).expect("light");
+        let alpha = |row: u32| light[((row * w) * 4 + 3) as usize];
+        assert!(alpha(0) > alpha(h / 2) && alpha(h / 2) > 0);
+        assert_eq!((alpha(h - 2), alpha(h - 1)), (0, 0));
+        let (_, _, dark) = spill(&plain([0, 0, 0]), (16, 12), None, GROUND, 1.0).expect("light");
+        assert!(dark.chunks(4).all(|p| p[3] == 0));
     }
 }

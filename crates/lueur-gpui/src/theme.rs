@@ -37,16 +37,23 @@ pub fn oklch(l: f32, c: f32, h: f32, a: f32) -> Hsla {
     .into()
 }
 
-/// A neutral grey `oklch(l 0 0 / a)`.
+/// A neutral grey `oklch(l 0 0 / a)`: white, black and what is laid over
+/// other colours.
 fn grey(l: f32, a: f32) -> Hsla {
     oklch(l, 0.0, 0.0, a)
+}
+
+/// A grey of the room: a neutral with a trace of the filament's warmth
+/// (`oklch(l 0.006 75 / a)`), too little to read as a colour, enough that
+/// the window does not look like a default dark theme.
+fn warm(l: f32, a: f32) -> Hsla {
+    oklch(l, 0.006, 75.0, a)
 }
 
 /// The colours of the window.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub bg: Hsla,
-    pub sidebar: Hsla,
     pub surface: Hsla,
     pub surface_2: Hsla,
     pub surface_hover: Hsla,
@@ -75,23 +82,29 @@ pub struct Theme {
     pub material_hover: Hsla,
     pub separator: Hsla,
     pub focus: Hsla,
-    pub control_line: Hsla,
+    /// A raised control held down: one step under the ground it stands on.
+    pub surface_pressed: Hsla,
+    /// The ink button held down.
+    pub ink_pressed: Hsla,
+    /// The lit top edge of a raised control.
+    pub highlight: Hsla,
+    /// The navigation column, frosted over the room's light.
+    pub sidebar_material: Hsla,
 }
 
 impl Theme {
     pub fn dark() -> Self {
         Theme {
-            bg: grey(0.205, 1.0),
-            sidebar: grey(0.18, 1.0),
-            surface: grey(0.24, 1.0),
-            surface_2: grey(0.26, 1.0),
-            surface_hover: grey(0.29, 1.0),
-            sunken: grey(0.18, 1.0),
-            line: grey(0.31, 1.0),
-            line_strong: grey(0.4, 1.0),
-            text: grey(0.95, 1.0),
-            text_2: grey(0.77, 1.0),
-            text_3: grey(0.66, 1.0),
+            bg: warm(0.205, 1.0),
+            surface: warm(0.24, 1.0),
+            surface_2: warm(0.26, 1.0),
+            surface_hover: warm(0.29, 1.0),
+            sunken: warm(0.18, 1.0),
+            line: warm(0.31, 1.0),
+            line_strong: warm(0.4, 1.0),
+            text: warm(0.95, 1.0),
+            text_2: warm(0.77, 1.0),
+            text_3: warm(0.66, 1.0),
             ink: grey(0.93, 1.0),
             ink_hover: grey(1.0, 1.0),
             on_ink: grey(0.2, 1.0),
@@ -105,11 +118,14 @@ impl Theme {
             ok: oklch(0.76, 0.13, 150.0, 1.0),
             danger: oklch(0.72, 0.16, 27.0, 1.0),
             danger_soft: oklch(0.72, 0.16, 27.0, 0.15),
-            material: grey(0.24, 0.62),
-            material_hover: grey(0.29, 0.7),
+            material: warm(0.24, 1.0),
+            material_hover: warm(0.29, 1.0),
             separator: grey(1.0, 0.07),
             focus: oklch(0.8, 0.14, 72.0, 1.0),
-            control_line: grey(0.54, 1.0),
+            surface_pressed: warm(0.215, 1.0),
+            ink_pressed: grey(0.84, 1.0),
+            highlight: grey(1.0, 0.07),
+            sidebar_material: warm(0.18, 0.78),
         }
     }
 }
@@ -154,8 +170,10 @@ mod tests {
     fn oklch_matches_the_browser() {
         assert_eq!(rgb(grey(1.0, 1.0)), [255, 255, 255]);
         assert_eq!(rgb(grey(0.0, 1.0)), [0, 0, 0]);
-        // oklch(0.31 0 0) is #303030, the hairline titlebar.rs paints.
         assert_eq!(rgb(grey(0.31, 1.0)), [0x30, 0x30, 0x30]);
+        // A grey of the room leans to the filament, by a hair.
+        let [r, g, b] = rgb(warm(0.31, 1.0));
+        assert!(r >= g && g > b && r - b <= 6, "{r} {g} {b}");
         // An amber: red over green over blue, as the eye expects.
         let [r, g, b] = rgb(oklch(0.76, 0.15, 70.0, 1.0));
         assert!(r > g && g > b, "{r} {g} {b}");

@@ -2,17 +2,17 @@
 name: Lueur
 description: One app for all your smart bulbs, whatever the brand, with care in every detail.
 colors:
-  night: "oklch(0.205 0 0)"
-  night-sidebar: "oklch(0.18 0 0)"
-  surface: "oklch(0.24 0 0)"
-  surface-2: "oklch(0.26 0 0)"
-  surface-hover: "oklch(0.29 0 0)"
-  sunken: "oklch(0.18 0 0)"
-  line: "oklch(0.31 0 0)"
-  line-strong: "oklch(0.4 0 0)"
-  text: "oklch(0.95 0 0)"
-  text-2: "oklch(0.77 0 0)"
-  text-3: "oklch(0.66 0 0)"
+  night: "oklch(0.205 0.006 75)"
+  night-sidebar: "oklch(0.18 0.006 75)"
+  surface: "oklch(0.24 0.006 75)"
+  surface-2: "oklch(0.26 0.006 75)"
+  surface-hover: "oklch(0.29 0.006 75)"
+  sunken: "oklch(0.18 0.006 75)"
+  line: "oklch(0.31 0.006 75)"
+  line-strong: "oklch(0.4 0.006 75)"
+  text: "oklch(0.95 0.006 75)"
+  text-2: "oklch(0.77 0.006 75)"
+  text-3: "oklch(0.66 0.006 75)"
   ink: "oklch(0.93 0 0)"
   on-ink: "oklch(0.2 0 0)"
   filament-amber: "oklch(0.8 0.14 72)"
@@ -71,6 +71,8 @@ components:
     rounded: "{rounded.md}"
     padding: "0 12px"
     height: "28px"
+  button-pressed:
+    backgroundColor: "oklch(0.215 0.006 75)"
   button-primary:
     backgroundColor: "{colors.ink}"
     textColor: "{colors.on-ink}"
@@ -103,15 +105,15 @@ components:
   switch-off:
     backgroundColor: "{colors.line-strong}"
     rounded: "{rounded.full}"
-    width: "32px"
-    height: "19px"
+    width: "34px"
+    height: "20px"
   switch-on:
     backgroundColor: "{colors.filament-amber}"
     rounded: "{rounded.full}"
-    width: "32px"
-    height: "19px"
+    width: "34px"
+    height: "20px"
   segmented:
-    backgroundColor: "{colors.surface-hover}"
+    backgroundColor: "{colors.sunken}"
     rounded: "{rounded.md}"
     padding: "2px"
   card:
@@ -145,8 +147,8 @@ components:
 **Creative North Star: "The Dim Room"**
 
 Lueur's window is a room with the lights off. Everything that is furniture
-(the sidebar, the cards, the controls, the type) is a neutral grey, so the
-only colour you see is light: the glow of a running effect, a bulb that is on,
+(the sidebar, the cards, the controls, the type) is a grey with a trace of
+warmth, too little to read as a colour, so the only colour you see is light: the glow of a running effect, a bulb that is on,
 the pools behind the Lighting view that show what each lamp is giving out.
 The interface keeps quiet because what matters happens on the walls around
 the screen, and it is often opened at night, between two games, in that same
@@ -173,7 +175,8 @@ is laid over a picture, half seen), and no native colour picker (a palette
 and a hue slider).
 
 **Key Characteristics:**
-- Neutral chrome (zero chroma greys); amber is the one colour.
+- Quiet chrome: greys with a trace of the filament's warmth (chroma
+  0.006), never enough to read as a colour; amber is the one colour.
 - Amber always means light. Neutral ink means "picked". Red means error or
   destruction. Nothing is ever told by colour alone.
 - Hanken Grotesk, 14px body, desktop density (28px controls, 44px rows), a
@@ -187,8 +190,11 @@ and a hue slider).
 
 ## Colors
 
-A greyscale room lit by one warm filament, with three plan zone hues kept for
-the floor plan alone. All values are OKLCH; every chrome grey has zero chroma.
+A grey room lit by one warm filament, with three plan zone hues kept for
+the floor plan alone. All values are OKLCH. Every chrome grey leans to the
+filament by a hair (chroma 0.006 at hue 75, `warm()` in `theme.rs`): pure
+neutrals read as a default dark theme, and these read as a room. White,
+the ink button and what is laid over other colours stay pure.
 
 ### Primary
 - **Filament Amber** (`filament-amber`): the colour of light itself.
@@ -255,17 +261,25 @@ the sidebar takes it. Iconoir has no power symbol: `power` is drawn in its
 grid and stroke.
 
 ### Hierarchy
-- **Title** (700, 30px, line-height 1.1, -0.024em): the one large page
+- **Title** (600, 30px, line-height 1.1): the one large page
   title per view ("Lighting", "Room"), as on the platforms' own apps.
-- **Section heading** (700, 16px, `text`), the same on every page: the shelves of a page ("Scenes",
-  "Lights", "Screen"), bold so the cards under them can stay quiet. Sub-
+- **Section heading** (600, 16px, `text`), the same on every page: the shelves of a page ("Scenes",
+  "Lights", "Screen"), starting on the left edge of the cards under them,
+  with more room above (28px) than below (12px). Sub-
   headings under a heading ("Still", "Animated") step down to 14px `text-2`.
 - **Heading** (600, 16px): the app name in the sidebar, dialog titles.
-- **Body** (400, 14px, 1.45): rows, buttons (500), fields, nav.
+- **Name** (500, 14px, `text`): what a thing is called, a light, a bulb, a
+  mode, a scene, a row.
+- **Body** (400, 14px, 1.45): rows, fields, nav; buttons and text actions
+  at 500.
 - **Label** (600, 13px): small buttons, tooltips at 400.
 - **Caption** (600, 12px): count badges and the tiniest metadata.
 
 ### Named Rules
+**The Two Heavy Things Rule.** Only the page's title and its section
+headings are semibold, and nothing is bold. A name is medium, a sentence
+regular. When every name, link and heading was heavy, nothing led the eye.
+
 **The Lined-Up Numbers Rule.** Every changing number (percentages, minutes,
 degrees, addresses) uses tabular figures, so values don't jitter as they
 change. GPUI does not turn on tabular figures yet; meanwhile a
@@ -289,31 +303,35 @@ of rows with its own *add*. A pick opens the object in its place, behind a
 back link. The column scrolls on its own, without a bar: the edge where more
 is hidden fades out.
 
-Pages stack **groups**: a small `text-3` group title, then a card. Groups are
+Pages stack **groups**: a section heading, 12px, then a card. Groups are
 28px apart. Inside a card, rows are 44px minimum, padded 16px, split by 1px
 hairlines; the control sits on the right in a column of at most 320px or half
 the row, wider only when what it holds needs it (three long French choices).
 The Lighting page is the one exception to the 820px column: up to
 1240px wide, its lights and scenes sit on the left and the settings of the
 whole room or of the light opened on the right once the window is 1200px wide, one column below
-that. Its mode grids count their columns from the room they have: still
-modes in 3 or 5, animated ones in 3 or 6, at 8px gaps.
+that. Its mode grids count their columns from the room they have: four in the
+single column, three beside the lights, at 8px gaps. Fewer and larger
+tiles, because a photograph 130px wide showed nothing of its room.
 
 Spacing comes from an 8-step scale (4, 8, 12, 16, 20, 28, 40, 56). The window
 is never narrower than 960 × 640, so there are no mobile breakpoints.
 
 ## Elevation & Depth
 
-**The Material Rule.** Cards are a frosted material, not an opaque grey:
-`material` in `theme.rs` (a dark grey at 62 %) over what lies behind. On
-Lighting that is the lights' glow,
-elsewhere the room's photograph, so every card takes on the room's light,
-softened, while its text keeps its contrast. GPUI has no backdrop blur, so
-the card itself does not blur: what lies behind it is already soft (the
-glow's pools, the photograph drawn out of focus), and the translucent fill
-does the rest. Rows inside a card part with a `separator` hairline.
-Controls, fields and popovers stay opaque: the material is for what holds
-them.
+**The One Edge Rule.** A thing has one way of standing off the ground. A
+card or a tile is an opaque `surface` fill, a step lighter than the page,
+with no ring around it: rings around cards, tiles and pictures made boxes
+inside boxes. A control (button, field, select) has a 1px `line` edge and a
+lit top edge. Only what floats (tooltips, menus) has both an edge and a
+shadow. A border around a card always says something: the amber ring of
+what plays, the ink edge of what is picked, a dashed ring, the focus ring.
+Rows inside a card part with a `separator` hairline.
+
+Cards were once a translucent material over the room's photograph. GPUI
+has no backdrop blur, so the picture showed through as a brown haze behind
+the settings; the cards are opaque now, and the room's light stays in the
+margins around them.
 
 A hybrid of tonal layering and hairlines. Surfaces are nearly flat; what
 lifts them is a 1px edge (`line`, or `separator` on a card) and, for what
@@ -326,23 +344,22 @@ in `ui/` draw them with borders and GPUI's own small and large shadows for
 now:
 - **Control edge:** the 1px `line` border of buttons, fields and selects;
   the segmented thumb takes the small shadow.
-- **Control highlight:** the lit top edge of a raised control. Not drawn
-  yet.
-- **Card edge:** the `separator` border of cards.
+- **Control highlight:** the lit top edge of a raised control, a 1px
+  inset shadow of `highlight` (`ui::lit_edge`), gone while it is held down.
+- **Card edge:** none; a card is its fill.
 - **Float:** the large shadow, for tooltips and menus.
 - **Thumb / knob:** the small shadow on slider thumbs.
 
 ### Named Rules
-**The Half-Pixel Rule.** Edges are 0.5px rings of black or 9 % white.
-
 **The One Flourish Rule.** The lamp dot's glow (a shadow blurred to its own
 size) is Lueur's one decorative effect in the chrome. Real glows belong to
 content: the Lighting backdrop and the plan's light pools.
 
 ## Shapes
 
-Gently rounded and consistent: 5px for small inner parts (segmented thumbs),
-7px for controls and nav items, 10px for cards and tiles, full round for
+Gently rounded and consistent, from three tokens: 5px (`R_SM`) for small
+inner parts, 8px (`R_MD`) for controls and nav items, 14px (`R_LG`) for
+cards and tiles, full round for
 switches, lamp dots, zone badges and slider thumbs. The logo is a squircle
 tile (112/480 radius). No sharp corners and no pill-shaped buttons.
 
@@ -352,37 +369,40 @@ The shared controls are in `crates/lueur-gpui/src/ui/` (button, switch,
 row, card and icon in `mod.rs`, the segmented control and the select in
 `choice.rs`, the slider in `slider.rs`, the text field in `input.rs`); the
 buttons and pieces only one page uses are in that page's `controls.rs`.
-What follows is the look they aim at. Some details of the Tauri version are
-not drawn in GPUI yet: the buttons' gradient, lit top edge and pressed
-drop, and the switch knob's squash and travel. The GPUI controls are flat
-fills with a hairline edge and a hover fill.
+A part that moves (a switch's knob, a segmented thumb) slides to its new
+place: `ui/motion.rs` remembers what each control last showed, since GPUI
+redraws a control in its new state at once. A hover fill fades in and out
+in 140 ms: it is a layer inside the control that follows the pointer
+(`ui/wash.rs`), and steps aside while the control is held down. Both stand
+still under reduced motion.
 
 ### Buttons
 Tactile and discreet: physical to the touch, never asking for attention.
-- **Shape:** 7px radius (6px for `sm`), 28px high (24px `sm`), 12px padding.
-- **Default:** a two-stop near-white gradient, control edge and lit top edge,
-  500 weight.
-- **Primary:** ink gradient with `on-ink` text; one per view at most.
+- **Shape:** 8px radius, 28px high, 12px padding, 500 weight.
+- **Default:** `surface-2` with the control edge and the lit top edge.
+- **Primary:** ink with `on-ink` text; one per view at most.
 - **Plain:** transparent, `text-2`; hover fills `surface-hover`.
-- **Danger:** default button with `danger` text and a `danger-soft` hover.
-- **Hover / Active:** brightness 0.975 on hover; on press 0.94 and a
-  half-pixel drop (`translateY(0.5px)`), 80 ms. Disabled drops to `text-3`.
-- **Group:** joined buttons share one edge with 0.5px dividers.
+- **Danger:** `text-2` at rest, `danger` text on hover or focus.
+- **Hover / Pressed:** hover fills `surface-hover` (`ink-hover` on the
+  primary). Held down, a button sinks: `surface-pressed`, a step under the
+  page, without its lit edge (`ink-pressed` on the primary).
+- **Icon button:** 28 × 28, the glyph alone, always with a tooltip and a
+  name for screen readers.
 
 ### Switch
-32 × 19px track, 15px white knob. Off is `line-strong` with a visible inner
-edge; on is Filament Amber. Pressing widens the knob to 18px, as a real
-toggle squashes. 220 ms knob travel.
+34 × 20px track, 16px white knob. Off is `line-strong`; on is Filament
+Amber. The knob slides to its side in 220 ms, and stands there at once
+under reduced motion or when the page opens.
 
 ### Segmented control
-A `surface-hover` well with 2px padding and a raised thumb (control edge, lit
-top) that slides between equal columns in 220 ms. Labels `text-2`, active
-`text`.
+A `sunken` well with 2px padding and a raised thumb (`surface-2`, lit top
+edge) that slides under the words to the choice taken, in 220 ms. Labels
+`text-2`, the chosen one `text` at 500.
 
 ### Slider
-4px track filled with `text-2` up to the value, `line` beyond; 18px round
-thumb that grows 6 % on hover and 12 % while dragged. Focus draws a 2px
-surface gap and a 2px amber ring around the thumb.
+4px track filled with `text-2` up to the value, `line` beyond; an 18px
+round white thumb with the small shadow. The value stands on the track's
+line, at its right. Focus draws the amber ring around the control.
 
 The warmth and the hue are sliders whose track is the gradient they choose
 along (`gradient_slider` in `views/lighting/controls.rs`). GPUI has no
@@ -390,28 +410,28 @@ native colour picker, so a colour of one's own is a palette and, under it,
 the hue slider.
 
 ### Cards / Rows
-- **Corner Style:** 10px.
-- **Background:** `surface`, with the card edge shadow.
+- **Corner Style:** 14px.
+- **Background:** `surface`, opaque, with no ring.
 - **Rows:** 44px min, 16px horizontal padding, 20px gap, hairline between
   rows; optional ⓘ tip that opens a floating bubble (max 280px).
 
 ### Inputs / Fields
-28px, 7px radius, `surface` fill with the control edge. Focus outline sits
+28px, 8px radius, `surface` fill with the control edge. Focus outline sits
 on the field's own edge (offset 0). Selects take the raised control look with
 a drawn double chevron.
 
 ### Navigation
-A frosted column over the same light as the page (the glow on Lighting,
-the room's photograph elsewhere, which run under it), parted from the page
-by a separator hairline. Sidebar items 36px high, 7px radius, icon plus
-label. Hover fills `surface-hover`; the active page becomes a small card
-(surface + card edge) with its icon in Filament Amber. Count badges are grey
+A frosted column (`sidebar-material`, the sidebar grey at 78 %) over the
+room's light, which runs under it, parted from the page by a separator
+hairline. At its head the mark, 24px, and the name, on the same x as the
+nav icons. Sidebar items 36px high, 8px radius, icon plus
+label. Hover fills `surface-hover`; the active page is a `surface` fill,
+without a ring, with its icon in Filament Amber. Count badges are grey
 pills. The pages of the room (Lighting, Room, Bulbs, Share) stack at the
 top; Settings sits alone at the foot of the column. In a window 1100px wide or less the column folds to 60px: icons
 alone, each still named in its tooltip and for screen readers, the logo
 without the name, and a count badge as a small pill on its icon's corner.
-In GPUI the column is the opaque `sidebar` grey for now, and does not fold
-yet.
+In GPUI the column does not fold yet.
 
 ### The room's photographs (signature)
 The Lighting page shows its modes as photographs of one room (white wall,
@@ -429,18 +449,22 @@ executable, and are looked up in `picture_of()` in
 tells something: what a choice will do to the room (the mode tiles, the
 scenes) or where the user stands (the getting-started card, whose room is
 dark until there are bulbs, lit softly once they are in, then following
-the screen), and behind the other pages, the room as its lights make it
-now. Never as decoration over a section of settings or an empty list.
+the screen). Never as decoration over a section of settings or an empty
+list: behind the pages only the room's light is left, with no shape of
+the room in it (see *Room backdrop*).
 
 **The Framed Picture Rule.** A photograph always sits inside a card like
-every other on the page: 5px of card around it, 6px corners, a hairline
-edge, and its name on the card beneath it. Nothing is written over a
+every other on the page: 6px of card around it, 8px corners, no hairline
+(the card's fill frames it), and its name on the card beneath it. Nothing is written over a
 picture, and no picture bleeds to a card's edge. A page full of bare
 photographs reads as a wall of thumbnails, not an interface.
 
-- **Mode tile.** Three columns beside the lights, six with the room for
-  them; every picture in a grid is as high as a single column's (46 % of its
-  width), the natural light's too, though it spans two columns. Playing on
+- **Mode tile.** Four to a row, three beside the lights; every picture in
+  a grid is as high as a single column's (56 % of its
+  width), the natural light's too, though it spans two columns (a whole
+  row of three), and the screen's and the music's, which span two of four
+  so the six animated modes fill their rows. The tile's name is medium,
+  never bold. Playing on
   every light picked: a 2px Active Amber ring, an edge the colour need not
   carry alone; on
   some of them, a dashed ring, with their names on hover. A playing animated
@@ -459,9 +483,10 @@ Each light on the Lighting page: a disc of the light it gives (its white or
 colour, fainter as it dims, the gradient of its effect, a hollow ring while
 off, dashed with no bulb), its name, a line saying what it does and how
 bright, and its own switch, as on a wall. A lit light washes its own card
-in its real colour, strongest behind the disc and gone three quarters
-across, deeper as it brightens: the card looks lit by
-its bulb. What a bulb gives is content, so this is not amber as accent. The card does one thing, show and
+in its colour, lightened so that amber stays gold instead of turning
+brown on grey, strongest behind the disc and gone by 45 % of the card's
+width, deeper as it brightens; the disc glows in the same colour, to its
+own size: the card looks lit by its bulb. What a bulb gives is content, so this is not amber as accent. The card does one thing, show and
 switch its light: it is never also a selector. Above the cards, the section
 head says how many lights shine ("2 of 3 on") and holds two named buttons,
 the sleep timer and *All off* / *All on*; a function behind a bare icon is
@@ -487,25 +512,29 @@ light now, or waiting on you. The status vocabulary across the app.
 ### Backdrop (signature)
 Behind the Lighting view, one soft pool of colour per light, placed where the
 light stands relative to the screen and tinted with the frames its bulb is
-receiving, soft as in a room at night (strength 0.7, saturation 1.15). Still under reduced motion. GPUI has neither a shader
+receiving, soft as in a room at night (strength 0.7, saturation 1.15).
+A pool is a small bright core in a short halo, so it reads as a lamp and
+never stains half the page brown. Still under reduced motion. GPUI has neither a shader
 for the page nor a blur filter: each pool is the soft shadow of a round
 shape, which GPUI blurs as a Gaussian bell, laid over the ground rather
 than added to it as light (`crates/lueur-gpui/src/views/lighting/backdrop.rs`).
 
 ### Room backdrop (signature)
-Behind every page but Lighting (which has its glow pools), the photograph
-of the room as its lights make it now: the look most of them share, the
-dark room when they are off, a light set by hand tinting the neutral one.
-It sits at the top of the window, under the navigation too, out of focus,
-and dissolves into the ground by 62 % of the window's height, so cards
-stand on plain ground. `RoomBackdrop` in `views/lighting/backdrop.rs`
-draws it: the room in the dark, 6px out of focus, at 0.62. Without a blur
-filter, out of focus means the photograph drawn many times, a little apart
-and each fainter, which averages into a blur.
-When the
-lights change it dissolves into the new room over 700 ms, at once under
-reduced motion. Page and section titles carry a halo of the page's ground
-so they read over it.
+Behind every page but Lighting (which has its glow pools), the light of
+the room as its lights make it now: the look most of them share, almost
+nothing when they are off, a light set by hand tinting the neutral one.
+It is light alone, not a picture: each photograph is kept as a small copy
+blurred until no object can be told (`assets/modes/soft/`), of which only
+the bright parts are drawn, so the television and the lamp leave the
+ground plain. It sits at the top of the window, under the navigation too,
+and is gone by 48 % of the window's height. It is dimmed until `text-3`
+keeps 4.6:1 over its brightest place. `RoomBackdrop` in
+`views/lighting/backdrop.rs` draws it, once. When the lights change it
+dissolves into the new room over 700 ms, at once under reduced motion.
+
+It replaced the photograph itself, drawn out of focus at 0.62 under
+translucent cards: without a real blur it was a brown picture behind the
+settings, cut off by the sidebar.
 
 ### Room plan (signature)
 A dotted-grid well with a dark floor and light walls; draggable corners, a
@@ -519,7 +548,8 @@ they follow.
 - **Do** take every value from the tokens in
   `crates/lueur-gpui/src/theme.rs`, and define any new one there, in
   `Theme::dark()`, the window's one theme.
-- **Do** keep chrome greys at zero chroma; colour enters only as light.
+- **Do** keep chrome greys at the one trace of warmth `warm()` gives
+  them, no more; colour enters only as light.
 - **Do** pair every state colour with a lamp, a word, a tick, an edge or a
   letter.
 - **Do** keep motion short and eased (GPUI's `ease_in_out`): 140 ms for

@@ -2,10 +2,10 @@
 //! and the select (a raised button that opens its list).
 
 use crate::theme::{Theme, size};
-use crate::ui::{SmoothScroll, SmoothScrollY, icon, pressable};
+use crate::ui::{SmoothScroll, SmoothScrollY, icon, lit_edge, motion, pressable};
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, KeyDownEvent, Role, SharedString, Window,
-    anchored, deferred, div, prelude::*, px,
+    AnimationExt, AnyElement, App, ElementId, FontWeight, IntoElement, KeyDownEvent, Role,
+    SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -56,8 +56,8 @@ fn moved(key: &str, from: usize, len: usize) -> Option<usize> {
     })
 }
 
-/// Equal segments in a well, the chosen one raised. Tab lands on the group;
-/// the arrows move the choice.
+/// Equal segments in a well, the chosen one under a raised thumb that
+/// slides to it. Tab lands on the group; the arrows move the choice.
 pub fn segmented<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -95,20 +95,16 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
             .aria_position_in_set(i + 1)
             .aria_size_of_set(n)
             .when_some(o.tip.clone(), |d, tip| d.tooltip(crate::ui::tip(tip)))
-            .flex_1()
             .h(px(24.0))
             .px(px(size::S2))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.0))
+            .rounded(px(THUMB_RADIUS))
             .cursor_pointer()
             .text_size(px(size::T_SM))
             .when(chosen, |d| {
-                d.bg(theme.surface)
-                    .text_color(theme.text)
-                    .font_weight(FontWeight::MEDIUM)
-                    .shadow_sm()
+                d.text_color(theme.text).font_weight(FontWeight::MEDIUM)
             })
             .when(!chosen, |d| {
                 d.text_color(theme.text_2)
@@ -117,19 +113,55 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
             .child(o.label)
             .on_click(move |_, window, cx| on_change(value.clone(), window, cx))
     });
+    // The thumb is as wide as a segment and lies under the words, so it can
+    // travel from the choice left to the one taken.
+    let thumb = index.map(|to| {
+        let at = move |i: f32| gpui::relative(i / n as f32);
+        let thumb = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(gpui::relative(1.0 / n as f32))
+            .rounded(px(THUMB_RADIUS))
+            .bg(theme.surface_2)
+            .shadow(lit_edge(theme));
+        match motion::travel(&id, to as u64) {
+            Some(travel) => {
+                let (from, to) = (travel.from as f32, to as f32);
+                let (animation_id, animation) = motion::animation(&id, travel);
+                thumb
+                    .with_animation(animation_id, animation, move |thumb, t| {
+                        thumb.left(at(motion::between(from, to, t)))
+                    })
+                    .into_any_element()
+            }
+            None => thumb.left(at(to as f32)).into_any_element(),
+        }
+    });
     pressable(id.clone(), theme)
         .role(Role::RadioGroup)
         .aria_label(label)
         .on_key_down(keys)
-        .flex()
         .p(px(2.0))
-        .gap(px(2.0))
         .rounded(px(size::R_MD))
-        .bg(theme.surface_hover)
+        .bg(theme.sunken)
         .cursor_default()
-        .children(segments)
+        // A grid of equal columns, each as wide as the longest words, so
+        // the thumb is exactly one segment wide wherever it stands.
+        .child(
+            div()
+                .relative()
+                .grid()
+                .grid_cols(n as u16)
+                .children(thumb)
+                .children(segments),
+        )
         .into_any_element()
 }
+
+/// The thumb's corner: the well's, less the 2px between them, so the two
+/// curves run side by side.
+const THUMB_RADIUS: f32 = size::R_MD - 2.0;
 
 /// Whether a select's list is open.
 #[derive(Default)]
@@ -208,11 +240,17 @@ pub fn select<T: Clone + PartialEq + 'static>(
         .flex()
         .items_center()
         .gap(px(size::S2))
-        .rounded(px(7.0))
-        .bg(theme.surface)
+        .rounded(px(size::R_MD))
+        .bg(theme.surface_2)
         .border_1()
         .border_color(theme.line)
-        .hover(|s| s.bg(theme.surface_hover))
+        .shadow(lit_edge(theme))
+        .active(|s| s.bg(theme.surface_pressed).shadow(Vec::new()))
+        .child(crate::ui::hover_wash(
+            crate::ui::wash_id(&id),
+            theme.surface_hover,
+            size::R_MD - 1.0,
+        ))
         .text_size(px(size::T_MD))
         .text_color(theme.text)
         .child(div().flex_1().truncate().child(current))
@@ -239,6 +277,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
             .gap(px(size::S2))
             .rounded(px(size::R_SM))
             .hover(|s| s.bg(theme.surface_hover))
+            .active(|s| s.bg(theme.surface_pressed))
             .text_size(px(size::T_MD))
             .text_color(theme.text)
             .child(div().w(px(14.0)).when(chosen, |d| {

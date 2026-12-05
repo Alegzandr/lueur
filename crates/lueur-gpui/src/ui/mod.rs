@@ -4,18 +4,22 @@
 
 pub mod choice;
 pub mod input;
+pub mod motion;
 pub mod scroll;
 pub mod slider;
+pub mod wash;
 
 pub use choice::{choice, segmented, select};
 pub use input::{InputEvent, TextInput};
 pub use scroll::{SmoothScroll, SmoothScrollY};
 pub use slider::slider;
+pub use wash::hover_wash;
 
 use crate::theme::{Theme, size, theme};
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, IntoElement,
-    Render, Role, SharedString, Stateful, Svg, Window, div, prelude::*, px, svg,
+    AnimationExt, AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId,
+    FontWeight, Hsla, IntoElement, Render, Role, SharedString, Stateful, Svg, Window, div,
+    prelude::*, px, svg,
 };
 
 /// A glyph from `assets/icons`, in the colour of the text around it unless
@@ -49,7 +53,19 @@ pub fn pressable(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
         .focus_visible(move |s| s.border_2().border_color(focus))
 }
 
-/// A button: `primary` is the ink one a page leads with.
+/// The lit top edge of a raised control: one pixel of light inside its
+/// upper border, as on a key seen from above.
+pub fn lit_edge(theme: &Theme) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(1.0), theme.highlight).inset()]
+}
+
+/// The name of a control's hover layer, from the control's own.
+pub fn wash_id(id: &ElementId) -> ElementId {
+    ElementId::Name(SharedString::from(format!("{id}-wash")))
+}
+
+/// A button: `primary` is the ink one a page leads with. Held down, it
+/// sinks: a darker fill, and the raised one loses its lit edge.
 pub fn button(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -57,33 +73,52 @@ pub fn button(
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let (bg, hover, fg) = if primary {
-        (theme.ink, theme.ink_hover, theme.on_ink)
+    let (bg, hover, pressed, fg) = if primary {
+        (theme.ink, theme.ink_hover, theme.ink_pressed, theme.on_ink)
     } else {
-        (theme.surface, theme.surface_hover, theme.text)
+        (
+            theme.surface_2,
+            theme.surface_hover,
+            theme.surface_pressed,
+            theme.text,
+        )
     };
+    let id: ElementId = id.into();
+    // The hover fill lies inside the border, when there is one.
+    let inner = if primary {
+        size::R_MD
+    } else {
+        size::R_MD - 1.0
+    };
+    let wash = hover_wash(wash_id(&id), hover, inner);
     pressable(id, theme)
         .role(Role::Button)
         .aria_label(label.clone())
-        .h(px(32.0))
-        .px(px(size::S4))
+        .h(px(28.0))
+        .px(px(size::S3))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(size::S2))
         .rounded(px(size::R_MD))
         .bg(bg)
-        .when(!primary, |d| d.border_1().border_color(theme.line))
-        .hover(move |s| s.bg(hover))
+        .when(!primary, |d| {
+            d.border_1()
+                .border_color(theme.line)
+                .shadow(lit_edge(theme))
+        })
+        .active(move |s| s.bg(pressed).shadow(Vec::new()))
         .text_color(fg)
         .text_size(px(size::T_MD))
         .font_weight(FontWeight::MEDIUM)
+        .child(wash)
         .child(label)
         .on_click(on_click)
 }
 
 /// An on/off switch with its name for screen readers. On is amber: a light
-/// that is on is light. The state is also told by the knob's side.
+/// that is on is light. The state is also told by the knob's side, and the
+/// knob slides there when the state changes.
 pub fn switch(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -91,7 +126,33 @@ pub fn switch(
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let track = if on { theme.active } else { theme.surface_2 };
+    // The track is 34 by 20 with a 2px edge, clear until the keyboard's
+    // focus colours it, so the knob does not shift when the ring appears.
+    const KNOB: f32 = 16.0;
+    const RUN: f32 = 14.0;
+    let id: ElementId = id.into();
+    let side = |on: bool| if on { RUN } else { 0.0 };
+    let knob = || {
+        div()
+            .absolute()
+            .top_0()
+            .size(px(KNOB))
+            .rounded_full()
+            .bg(gpui::white())
+            .shadow_sm()
+    };
+    let knob = match motion::travel(&id, on as u64) {
+        Some(travel) => {
+            let (from, to) = (side(travel.from != 0), side(on));
+            let (animation_id, animation) = motion::animation(&id, travel);
+            knob()
+                .with_animation(animation_id, animation, move |knob, t| {
+                    knob.left(px(motion::between(from, to, t)))
+                })
+                .into_any_element()
+        }
+        None => knob().left(px(side(on))).into_any_element(),
+    };
     pressable(id, theme)
         .role(Role::Switch)
         .aria_label(label)
@@ -100,32 +161,26 @@ pub fn switch(
         } else {
             gpui::Toggled::False
         })
+        .relative()
+        .flex_none()
         .w(px(34.0))
         .h(px(20.0))
-        .p(px(2.0))
-        .flex()
-        .when(on, |d| d.justify_end())
+        .border_2()
+        .border_color(gpui::transparent_black())
         .rounded_full()
-        .bg(track)
-        .when(!on, |d| d.border_1().border_color(theme.control_line))
-        .child(
-            div()
-                .size(px(if on { 16.0 } else { 14.0 }))
-                .rounded_full()
-                .bg(gpui::white()),
-        )
+        .bg(if on { theme.active } else { theme.line_strong })
+        .child(div().relative().size_full().child(knob))
         .on_click(on_click)
 }
 
-/// A frosted card holding a group of rows.
+/// A card holding a group of rows. Its fill alone tells it from the
+/// ground: a ring around every card made boxes inside boxes.
 pub fn card(theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
         .rounded(px(size::R_LG))
         .bg(theme.material)
-        .border_1()
-        .border_color(theme.separator)
         .overflow_hidden()
 }
 
@@ -211,13 +266,13 @@ pub fn row(
         .child(div().flex().justify_end().child(control))
 }
 
-/// A section's heading over its card, the same on every page: bold, in the
-/// text's own colour, so it holds over the room's photograph as well as on
-/// the plain ground.
+/// A section's heading over its card, the same on every page: semibold, in
+/// the text's own colour, so it holds over the room's light as well as on
+/// the plain ground. With the page's title it is the only heavy text.
 pub fn section(title: SharedString, theme: &Theme) -> Div {
     div()
         .text_size(px(size::T_LG))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text)
         .child(title)
 }

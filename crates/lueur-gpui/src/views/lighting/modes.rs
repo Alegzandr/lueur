@@ -1,10 +1,10 @@
-﻿//! What the lights picked do: one grid of
+//! What the lights picked do: one grid of
 //! fixed modes (the moods, one held white and one held colour), one of animated ones (the screen and the shows),
-//! each a framed photograph of the room under it, and under them the
-//! settings of the animated ones playing there.
+//! each a photograph of the room under it in a card, large enough to be
+//! read, and under them the settings of the animated ones playing there.
 
 use super::LightingPage;
-use super::controls::{picture, zone_badge};
+use super::controls::{FRAME, RING, picture, zone_badge};
 use super::model::{self, ANIMATED, COLOUR, PACED, Room, WHITE, current_feel, show_pace, times};
 use crate::i18n::{fill, t};
 use crate::state::View;
@@ -20,8 +20,66 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// From this column width, the grids take six columns rather than three.
-const WIDE: f32 = 760.0;
+/// How many tiles a row of either grid takes: four when the settings have
+/// the page's whole width, three when they sit beside the lights. Few and
+/// large, so each photograph can be read.
+const COLS_ONE_COLUMN: u16 = 4;
+const COLS_TWO_COLUMNS: u16 = 3;
+/// A tile's picture is this high, as a share of a single column's width.
+const PICTURE_RATIO: f32 = 0.56;
+/// The lowest a picture gets, however narrow the column.
+const PICTURE_MIN: f32 = 54.0;
+
+/// How many columns of a grid of `cols` a tile would like. The seven fixed
+/// tiles fill their rows this way: on four columns the natural light takes
+/// two, so the rows hold four and four; on three it takes a row of its own,
+/// over two rows of three. The six animated ones too: on four columns the two
+/// that follow something live, the picture and the sound, take two each, over
+/// a row of the four shows; on three nobody is wider, the rows hold three and
+/// three.
+fn wish(id: &str, cols: u16) -> u16 {
+    match (id, cols) {
+        (NATURAL | "ambilight" | "music", COLS_ONE_COLUMN) => 2,
+        (NATURAL, _) => cols,
+        _ => 1,
+    }
+}
+
+/// Whether tiles this wide, laid in order, fill every row of `cols` columns:
+/// none is pushed to the next row for want of room, and the last row is full.
+fn fills(wide: &[u16], cols: u16) -> bool {
+    let mut row = 0;
+    for w in wide {
+        if row + w > cols {
+            return false;
+        }
+        row = (row + w) % cols;
+    }
+    row == 0
+}
+
+/// How many columns each tile of a grid of `cols` takes, in the grid's order.
+/// A wider tile is only there to fill the rows: when the tiles' wishes leave
+/// a row ragged (a mode missing from the list, say), the wider ones give
+/// theirs up, the last first, until the rows are full or nobody is wider.
+fn spans(ids: &[&str], cols: u16) -> Vec<u16> {
+    let mut wide: Vec<u16> = ids.iter().map(|id| wish(id, cols)).collect();
+    while !fills(&wide, cols) {
+        match wide.iter().rposition(|w| *w > 1) {
+            Some(i) => wide[i] = 1,
+            None => break,
+        }
+    }
+    wide
+}
+
+/// How high every picture of a grid of `cols` columns, `width` wide, is: the
+/// share of a single column's picture, the wider tiles' too, so every row of
+/// both grids is as high.
+fn picture_height(width: f32, cols: u16) -> f32 {
+    let tile = (width - f32::from(cols - 1) * size::S2) / f32::from(cols);
+    ((tile - 2.0 * FRAME) * PICTURE_RATIO).max(PICTURE_MIN)
+}
 
 /// How a tile stands: playing on every light picked, on some, or none.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,6 +107,7 @@ impl LightingPage {
     pub(super) fn modes(
         &self,
         width: f32,
+        two_columns: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -177,37 +236,24 @@ impl LightingPage {
             });
         }
 
-        let cols: u16 = if width >= WIDE { 6 } else { 3 };
-        // Seven fixed tiles fill their rows: on six columns the natural light
-        // takes two and the White and Colour tiles three each; on three
-        // columns the natural light takes a row of its own.
-        let span = |id: &str| match (id, cols) {
-            (NATURAL, 6) => 2,
-            (NATURAL, _) => 3,
-            (WHITE | COLOUR, 6) => 3,
-            _ => 1,
+        let cols = if two_columns {
+            COLS_TWO_COLUMNS
+        } else {
+            COLS_ONE_COLUMN
         };
-        // Every picture is as high as a single column's is, the wider tiles'
-        // too, so every row of both grids is as high.
-        let pic_h =
-            ((width - f32::from(cols - 1) * size::S2) / f32::from(cols) * 0.46 - 6.0).max(54.0);
+        let pic_h = picture_height(width, cols);
         let reduce = cx.reduce_motion();
         let lueur = self.lueur.clone();
         let page = cx.entity().downgrade();
-        let tile = |tile: Tile| -> AnyElement {
+        let tile = |tile: Tile, wide: u16| -> AnyElement {
             let lueur = lueur.clone();
             let page = page.clone();
             let id = tile.id;
             let zoom = Rc::new(Cell::new(1.0));
-            let pic = picture(
-                model::picture_of(id),
-                zoom.clone(),
-                tile.tint,
-                size::R_LG - 5.0,
-            )
-            .h(px(pic_h))
-            .min_h(px(54.0))
-            .bg(theme.sunken);
+            let pic = picture(model::picture_of(id), zoom.clone(), tile.tint, size::R_MD)
+                .h(px(pic_h))
+                .min_h(px(PICTURE_MIN))
+                .bg(theme.sunken);
             // An animated mode playing: its picture drifts closer, slowly; a
             // pending choice breathes. Both stand still under reduced motion,
             // the pending one dimmed instead.
@@ -248,22 +294,26 @@ impl LightingPage {
                 .when_some(tile.tip.clone(), |d, tip| {
                     d.aria_description(tip.clone()).tooltip(ui::tip(tip))
                 })
-                .col_span(span(id))
+                .col_span(wide)
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(7.0))
-                .pt(px(5.0))
-                .px(px(5.0))
-                .pb(px(9.0))
+                .gap(px(size::S2))
+                .pt(px(FRAME - RING))
+                .px(px(FRAME - RING))
+                .pb(px(size::S2))
                 .rounded(px(size::R_LG))
+                // The tile is told from the ground by its fill alone.
                 .bg(theme.material)
+                .border(px(RING))
                 // Playing on every light picked: an amber ring, an edge
                 // rather than a colour alone; on some of them, a dashed one.
+                // The ring's room is kept, clear, on the others, so a tile
+                // does not move when it starts to play.
                 .map(|d| match tile.plays {
-                    Plays::All => d.border_2().border_color(theme.active),
-                    Plays::Some => d.border_2().border_dashed().border_color(theme.active),
-                    Plays::None => d.border_1().border_color(theme.separator),
+                    Plays::All => d.border_color(theme.active),
+                    Plays::Some => d.border_dashed().border_color(theme.active),
+                    Plays::None => d.border_color(gpui::transparent_black()),
                 })
                 .when(disabled && !tile.pending, |d| {
                     d.opacity(0.55).cursor_default()
@@ -291,28 +341,33 @@ impl LightingPage {
                 // Names wrap rather than truncate: French ones run long.
                 .child(
                     div()
-                        .px(px(4.0))
+                        .px(px(size::S1))
                         .text_size(px(size::T_MD))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text)
-                        .line_height(px(16.0))
+                        .line_height(px(18.0))
                         .child(tile.name),
                 )
                 .into_any_element()
         };
         let grid = |tiles: Vec<Tile>| {
-            div()
-                .grid()
-                .grid_cols(cols)
-                .gap(px(size::S2))
-                .children(tiles.into_iter().map(&tile).collect::<Vec<_>>())
+            let ids: Vec<&str> = tiles.iter().map(|t| t.id).collect();
+            let wide = spans(&ids, cols);
+            div().grid().grid_cols(cols).gap(px(size::S2)).children(
+                tiles
+                    .into_iter()
+                    .zip(wide)
+                    .map(|(t, wide)| tile(t, wide))
+                    .collect::<Vec<_>>(),
+            )
         };
+        // The two kinds are sub-headings under the settings' own heading: a
+        // step down from it in size, weight and ink, on the tiles' left edge.
         let kind = |text: SharedString| {
             div()
-                .px(px(size::S1))
                 .pb(px(size::S2))
                 .text_size(px(size::T_MD))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_2)
                 .child(text)
         };
@@ -329,7 +384,7 @@ impl LightingPage {
             .flex_col()
             .child(kind(fixed_title))
             .child(fixed_grid)
-            .child(div().mt(px(size::S4)).child(kind(animated_title)))
+            .child(div().mt(px(size::S5)).child(kind(animated_title)))
             .child(animated_grid)
             .children(settings)
             .into_any_element()
@@ -430,7 +485,7 @@ impl LightingPage {
                         .border_1()
                         .border_color(theme.line_strong)
                         .text_size(px(size::T_XS))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_2)
                         .tooltip(ui::tip(t(cx, "hdr_tip")))
                         .child(t(cx, "hdr"))
@@ -641,5 +696,55 @@ impl LightingPage {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ids of the fixed tiles, in the order the grid lays them.
+    fn fixed() -> Vec<&'static str> {
+        std::iter::once(NATURAL)
+            .chain(MOODS.iter().map(|m| m.id))
+            .chain([WHITE, COLOUR])
+            .collect()
+    }
+
+    #[test]
+    fn the_tiles_of_both_grids_fill_their_rows() {
+        for cols in [COLS_ONE_COLUMN, COLS_TWO_COLUMNS] {
+            for ids in [fixed(), ANIMATED.to_vec()] {
+                let mut row = 0;
+                for (id, wide) in ids.iter().zip(spans(&ids, cols)) {
+                    assert!(row + wide <= cols, "{id} breaks a row of {cols}");
+                    row = (row + wide) % cols;
+                }
+                assert_eq!(row, 0, "the last row of {cols} is not full");
+            }
+        }
+    }
+
+    #[test]
+    fn the_screen_and_the_music_are_wider_on_four_columns_only() {
+        assert_eq!(spans(&ANIMATED, COLS_ONE_COLUMN), [2, 2, 1, 1, 1, 1]);
+        assert_eq!(spans(&ANIMATED, COLS_TWO_COLUMNS), [1; 6]);
+    }
+
+    #[test]
+    fn a_tile_is_wider_only_when_the_rows_end_full() {
+        // Five modes on four columns: no span fills the rows, so none is given.
+        assert_eq!(spans(&ANIMATED[..5], COLS_ONE_COLUMN), [1; 5]);
+        // Seven: one wider tile fills two rows of four, the second gives way.
+        let seven = ["ambilight", "music", "a", "b", "c", "d", "e"];
+        assert_eq!(spans(&seven, COLS_ONE_COLUMN), [2, 1, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn a_picture_is_a_share_of_a_single_column() {
+        // Four columns of 214px in 880px: a picture 202px wide.
+        let h = picture_height(880.0, 4);
+        assert!((h - 202.0 * PICTURE_RATIO).abs() < 0.01);
+        assert_eq!(picture_height(100.0, 4), PICTURE_MIN);
     }
 }

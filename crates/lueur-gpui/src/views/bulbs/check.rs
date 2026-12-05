@@ -163,8 +163,6 @@ impl BulbsPage {
                 .pl(px(size::S4))
                 .rounded(px(size::R_LG))
                 .bg(theme.surface)
-                .border_1()
-                .border_color(theme.separator)
                 .child(
                     div()
                         .flex_1()

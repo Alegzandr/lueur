@@ -41,11 +41,16 @@ const MAX_WIDTH: f32 = 1240.0;
 const TWO_COLUMNS: f32 = 1200.0;
 /// The gap between the two columns (`--s-7`).
 const COLUMN_GAP: f32 = 40.0;
+/// The room over a section's heading and under it, the same for every
+/// section of the page: more above than below, so a heading belongs to what
+/// follows it.
+const HEADING_ABOVE: f32 = size::S6;
+const HEADING_BELOW: f32 = size::S3;
 
 /// The light a lit bulb casts on its own card, for the other pages that show
 /// a light as a card (the Bulbs page).
 pub(crate) fn light_wash(l: &crate::state::Lueur, id: &str) -> Option<gpui::Div> {
-    controls::light_wash(&model::Room::of(l), id)
+    controls::light_wash(&model::Room::of(l), id, 0.0)
 }
 
 pub struct LightingPage {
@@ -221,7 +226,7 @@ impl LightingPage {
             .justify_between()
             .gap(px(size::S4))
             .min_h(px(34.0))
-            .mb(px(size::S5))
+            .mb(px(HEADING_ABOVE))
             .child(ui::page_title("page-title", t(cx, "nav_lighting"), theme))
             .children(tools)
             .into_any_element()
@@ -263,7 +268,7 @@ impl LightingPage {
                 .items_center()
                 .justify_center()
                 .text_size(px(size::T_XS))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .map(|d| {
                     if done {
                         d.bg(theme.ok)
@@ -323,11 +328,10 @@ impl LightingPage {
             div()
                 .flex()
                 .flex_col()
-                .mb(px(size::S6))
+                .mb(px(HEADING_ABOVE))
                 .child(
                     div()
-                        .pb(px(size::S2))
-                        .px(px(size::S1))
+                        .pb(px(HEADING_BELOW))
                         .child(group_title(t(cx, "setup_title"), theme)),
                 )
                 .child(
@@ -335,13 +339,13 @@ impl LightingPage {
                         .flex_row()
                         .items_center()
                         .gap(px(size::S2))
-                        .p(px(5.0))
+                        .p(px(controls::FRAME))
                         .child(
                             controls::picture(
                                 model::picture_of(picture),
                                 Rc::new(Cell::new(1.0)),
                                 None,
-                                size::R_LG - 5.0,
+                                size::R_MD,
                             )
                             .flex_none()
                             .w(px(pic_w))
@@ -387,14 +391,14 @@ impl Render for LightingPage {
                 .flex_col()
                 .when(two, |d| d.w(px(right_w)).flex_none())
                 .child(self.targets(&theme, cx))
-                .child(self.modes(right_w, &theme, window, cx))
+                .child(self.modes(right_w, two, &theme, window, cx))
                 .children(self.tune(right_w, &theme, window, cx))
                 .into_any_element()
         });
         let left = div()
             .flex()
             .flex_col()
-            .gap(px(size::S6))
+            .gap(px(HEADING_ABOVE))
             .when(two, |d| d.w(px(left_w)).flex_none())
             .children(scenes)
             .child(lights);
@@ -412,7 +416,7 @@ impl Render for LightingPage {
                 div()
                     .flex()
                     .when(two, |d| d.flex_row().items_start().gap(px(COLUMN_GAP)))
-                    .when(!two, |d| d.flex_col().gap(px(size::S6)))
+                    .when(!two, |d| d.flex_col().gap(px(HEADING_ABOVE)))
                     .child(left)
                     .children(side),
             )

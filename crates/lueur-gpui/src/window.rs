@@ -15,6 +15,9 @@ use gpui::{
     SharedString, StyleRefinement, Window, WindowControlArea, div, img, prelude::*, px,
 };
 
+/// The side of the mark beside the app's name.
+const MARK: f32 = 24.0;
+
 pub struct MainWindow {
     lueur: Entity<Lueur>,
     pages: Pages,
@@ -123,56 +126,54 @@ impl MainWindow {
             let fg = if selected { theme.text } else { theme.text_2 };
             // The current page's icon is amber, like the light it is about.
             let icon_color = if selected { theme.active } else { fg };
-            ui::pressable(
-                SharedString::from(format!("nav-{}", view.label_key())),
-                theme,
-            )
-            .role(Role::Tab)
-            .aria_label(match &badge {
-                Some((n, what, _)) => SharedString::from(format!("{label}, {what}: {n}")),
-                None => label.clone(),
-            })
-            .aria_selected(selected)
-            .aria_keyshortcuts(SharedString::from(format!("{mod_key}+{}", i + 1)))
-            .h(px(36.0))
-            .px(px(size::S3))
-            .flex()
-            .items_center()
-            .gap(px(size::S3))
-            .rounded(px(7.0))
-            .when(selected, |d| {
-                d.bg(theme.surface)
-                    .shadow_sm()
-                    .border_1()
-                    .border_color(theme.separator)
-            })
-            .when(!selected, |d| d.hover(|s| s.bg(theme.surface_hover)))
-            .text_color(fg)
-            .text_size(px(size::T_MD))
-            .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-            .child(ui::icon(view.icon(), 18.0, selected, icon_color))
-            .child(div().flex_1().child(label))
-            .when_some(badge, |d, (n, _, waiting)| {
-                d.child(
-                    div()
-                        .px(px(6.0))
-                        .rounded_full()
-                        .bg(if waiting {
-                            theme.active_soft
-                        } else {
-                            theme.surface_hover
-                        })
-                        .text_size(px(size::T_XS))
-                        .when(waiting, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .text_color(if waiting {
-                            theme.active_text
-                        } else {
-                            theme.text_2
-                        })
-                        .child(n.to_string()),
-                )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.go(view, cx)))
+            let nav_id =
+                gpui::ElementId::Name(SharedString::from(format!("nav-{}", view.label_key())));
+            let wash = (!selected)
+                .then(|| ui::hover_wash(ui::wash_id(&nav_id), theme.surface_hover, size::R_MD));
+            ui::pressable(nav_id, theme)
+                .role(Role::Tab)
+                .aria_label(match &badge {
+                    Some((n, what, _)) => SharedString::from(format!("{label}, {what}: {n}")),
+                    None => label.clone(),
+                })
+                .aria_selected(selected)
+                .aria_keyshortcuts(SharedString::from(format!("{mod_key}+{}", i + 1)))
+                .h(px(36.0))
+                .px(px(size::S3))
+                .flex()
+                .items_center()
+                .gap(px(size::S3))
+                .rounded(px(size::R_MD))
+                // The current page is told by its fill, and by its amber icon.
+                .when(selected, |d| d.bg(theme.surface))
+                .when(!selected, |d| d.active(|s| s.bg(theme.surface_pressed)))
+                .children(wash)
+                .text_color(fg)
+                .text_size(px(size::T_MD))
+                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                .child(ui::icon(view.icon(), 18.0, selected, icon_color))
+                .child(div().flex_1().child(label))
+                .when_some(badge, |d, (n, _, waiting)| {
+                    d.child(
+                        div()
+                            .px(px(6.0))
+                            .rounded_full()
+                            .bg(if waiting {
+                                theme.active_soft
+                            } else {
+                                theme.surface_hover
+                            })
+                            .text_size(px(size::T_XS))
+                            .when(waiting, |d| d.font_weight(FontWeight::MEDIUM))
+                            .text_color(if waiting {
+                                theme.active_text
+                            } else {
+                                theme.text_2
+                            })
+                            .child(n.to_string()),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.go(view, cx)))
         });
         // Settings is not a place in the room like the other pages, so it
         // sits at the foot of the column, apart from them. It stays the last
@@ -190,7 +191,9 @@ impl MainWindow {
             .px(px(size::S3))
             .pb(px(size::S3))
             .pt(px(if titlebar::OWN { 6.0 } else { size::S3 }))
-            .bg(theme.sidebar)
+            // See-through, so the room's light under it is not cut at its
+            // edge; the hairline parts it from the page.
+            .bg(theme.sidebar_material)
             .border_r_1()
             .border_color(theme.separator)
             .child(
@@ -204,10 +207,11 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .gap(px(size::S2))
-                    .px(px(size::S2))
-                    .h(px(40.0))
+                    // The mark starts where the icons of the pages do.
+                    .px(px(size::S3))
+                    .h(px(44.0))
                     .mb(px(size::S3))
-                    .child(img("logo-mark.svg").size(px(22.0)))
+                    .child(img("logo-mark.svg").size(px(MARK)).flex_none())
                     .child(
                         div()
                             .text_size(px(size::T_LG))
@@ -373,7 +377,7 @@ fn toast_view(
                                 .role(Role::Button)
                                 .aria_label(label.clone())
                                 .text_size(px(size::T_SM))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text)
                                 .child(label)
                                 .on_click(move |_, window, cx| {
@@ -404,9 +408,15 @@ impl Render for MainWindow {
         let update = self.update_button(&theme, cx);
         let toasts = self.toasts(&theme, cx);
         let column = self.column(window);
-        // Under the page, the glow of the lights behind Lighting, the
-        // room's photograph behind the other pages.
+        // The glow of the lights lies under the Lighting page alone; behind
+        // the other pages the room's light lies under the whole window, the
+        // sidebar too, so nothing cuts it.
         let backdrop = self.pages.lighting.read(cx).backdrop(cx);
+        let (under_window, under_page) = if self.lueur.read(cx).view == View::Lighting {
+            (None, Some(backdrop))
+        } else {
+            (Some(backdrop), None)
+        };
         let top = if titlebar::OWN {
             titlebar::bar(div().children(update), &theme, window).into_any_element()
         } else {
@@ -440,6 +450,7 @@ impl Render for MainWindow {
             .bg(theme.bg)
             .text_color(theme.text)
             .font_family(crate::app::FONT)
+            .children(under_window)
             .child(sidebar)
             .child(
                 // `min_w_0`: the column takes the window's width, never the width
@@ -451,7 +462,7 @@ impl Render for MainWindow {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(backdrop)
+                    .children(under_page)
                     .child(top)
                     // `min_h_0`: the column takes the height left under the
                     // bar, never its page's, or nothing would scroll.

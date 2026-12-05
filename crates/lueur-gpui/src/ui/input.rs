@@ -758,7 +758,7 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .h(px(28.))
             .px(px(sz::S2))
-            .rounded(px(7.))
+            .rounded(px(sz::R_MD))
             .bg(t.surface)
             .border_1()
             .border_color(if focused { t.focus } else { t.line_strong })

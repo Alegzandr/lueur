@@ -74,6 +74,7 @@ pub fn follow_reduced_motion(cx: &mut App) {
         };
         if read.is_ok() {
             cx.set_reduce_motion(!animate.as_bool());
+            crate::ui::motion::set_still(!animate.as_bool());
         }
     }
     #[cfg(not(windows))]

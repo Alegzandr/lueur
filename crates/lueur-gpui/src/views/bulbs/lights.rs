@@ -6,13 +6,13 @@ use super::BulbsPage;
 use super::actions::{self, MAX_LIGHT_NAME};
 use super::brands::bulb_label;
 use super::controls::{Look, btn, group_head, icon_btn, light_dot};
-use crate::i18n::{fill, t};
+use crate::i18n::{fill, t, tn};
 use crate::state::View;
 use crate::theme::{size, theme};
-use crate::ui::{InputEvent, TextInput};
+use crate::ui::{self, InputEvent, TextInput};
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, ElementId, Entity, Focusable, FontWeight, Role,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 /// A light whose name is being typed.
@@ -80,15 +80,51 @@ impl BulbsPage {
 
     pub(super) fn lights_column(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *theme(cx);
-        let lights: Vec<(String, String)> = self
-            .lueur
-            .read(cx)
+        let l = self.lueur.read(cx);
+        let lights: Vec<(String, String)> = l
             .config
             .room
             .lights
             .iter()
             .map(|l| (l.id.clone(), l.name.clone()))
             .collect();
+        // The lights still waiting for a bulb: the number the sidebar shows
+        // beside this page's name, said here in words. The amber dot only
+        // marks it, and nothing is shown once every light has its bulb.
+        let waiting = l
+            .config
+            .room
+            .lights
+            .iter()
+            .filter(|x| l.config.binding_for(&x.id).is_none())
+            .count();
+        let unbound = (waiting > 0).then(|| {
+            let text: SharedString = tn(cx, "lights_unbound", waiting).into();
+            div()
+                .id("room-unbound")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(size::T_SM))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.text_2)
+                // The lamp of the Lighting page (`lamp` in its controls),
+                // which this page cannot reach.
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(theme.active)
+                        .shadow(vec![
+                            BoxShadow::new(px(0.0), px(0.0), theme.glow.opacity(0.6))
+                                .blur_radius(px(6.0)),
+                        ]),
+                )
+                .child(text)
+        });
         let lueur = self.lueur.clone();
         let open_plan = btn(
             "open-plan",
@@ -105,28 +141,22 @@ impl BulbsPage {
             .into_iter()
             .map(|(id, name)| self.light_card(id, name, cx))
             .collect();
+        // The heading with the count beside it, and the way to the plan kept
+        // on the right.
+        let head = group_head("room-title", t(cx, "in_room"), None, None, &theme).child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(size::S3))
+                .child(div().children(unbound))
+                .child(open_plan),
+        );
         div()
-            .child(group_head(
-                "room-title",
-                t(cx, "in_room"),
-                None,
-                Some(open_plan),
-                &theme,
-            ))
+            .child(head)
             .child(div().flex().flex_col().gap(px(size::S2)).children(cards))
             .into_any_element()
-    }
-
-    /// The labels the bound bulbs show, to find those two share.
-    fn bulb_labels(&self, cx: &App) -> Vec<String> {
-        let c = &self.lueur.read(cx).config;
-        c.bindings
-            .iter()
-            .map(|b| {
-                let light = c.room.lights.iter().find(|l| l.id == b.light_id);
-                bulb_label(b, light.map(|l| l.name.as_str()))
-            })
-            .collect()
     }
 
     fn light_card(&mut self, id: String, name: String, cx: &mut Context<Self>) -> AnyElement {
@@ -135,23 +165,25 @@ impl BulbsPage {
         let labelled = |what: SharedString, cx: &App| -> SharedString {
             fill(&t(cx, "labelled"), &[("name", &name), ("what", &what)]).into()
         };
-        let labels = self.bulb_labels(cx);
         let l = self.lueur.read(cx);
         let binding = l.config.binding_for(&id).cloned();
         let dot = light_dot(l, &id, 28.0, &theme);
         let wash = crate::views::lighting::light_wash(l, &id);
-        // Addresses only show to tell apart two bulbs described alike.
+        // A bulb is called by its name and brand where its light is shown.
+        // Its address only helps to find out why it does not answer, so it
+        // waits in the tip of that line.
         let meta = match &binding {
-            Some(b) => {
-                let label = bulb_label(b, Some(&name));
-                let shared = labels.iter().filter(|x| **x == label).count() > 1;
-                div().text_color(theme.text_3).child(if shared {
-                    format!("{label}\u{a0}· {}", b.ip)
-                } else {
-                    label
-                })
-            }
-            None => div().text_color(theme.glow_text).child(t(cx, "pick_above")),
+            Some(b) => div()
+                .id(key("bulb"))
+                .text_color(theme.text_3)
+                .tooltip(ui::tip(
+                    fill(&t(cx, "bulb_address"), &[("ip", &b.ip)]).into(),
+                ))
+                .child(bulb_label(b, Some(&name))),
+            None => div()
+                .id(key("bulb"))
+                .text_color(theme.glow_text)
+                .child(t(cx, "pick_above")),
         };
         let editing = self
             .renaming
@@ -164,7 +196,7 @@ impl BulbsPage {
             // Plain text until it is pointed at or chosen, then a field.
             None => {
                 let (light, current) = (id.clone(), name.clone());
-                crate::ui::pressable(key("name"), &theme)
+                ui::pressable(key("name"), &theme)
                     .track_focus(&name_focus)
                     .role(Role::TextInput)
                     .aria_label(t(cx, "light_name"))
@@ -177,7 +209,7 @@ impl BulbsPage {
                     .px(px(8.0))
                     .flex()
                     .items_center()
-                    .rounded(px(7.0))
+                    .rounded(px(size::R_MD))
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .hover(|s| s.bg(theme.surface).border_color(theme.line_strong))
@@ -210,20 +242,26 @@ impl BulbsPage {
         }
         match &binding {
             Some(b) => {
+                // Finding which bulb a light is comes first in this row, so
+                // it is written out, as on a bulb the network offers.
                 let (identify, endpoint) = (lueur.clone(), b.endpoint());
-                buttons.push(
-                    icon_btn(
+                buttons.insert(
+                    0,
+                    btn(
                         key("identify"),
-                        "flash",
-                        labelled(t(cx, "identify"), cx),
-                        t(cx, "identify_tip"),
+                        t(cx, "identify"),
                         Look::Plain,
+                        true,
+                        false,
+                        None,
                         &theme,
                         move |_, _, cx| {
                             let endpoint = endpoint.clone();
                             identify.update(cx, |l, cx| actions::identify(l, endpoint, cx));
                         },
                     )
+                    .aria_label(labelled(t(cx, "identify"), cx))
+                    .tooltip(ui::tip(t(cx, "identify_tip")))
                     .into_any_element(),
                 );
                 let light = id.clone();
@@ -274,7 +312,9 @@ impl BulbsPage {
             .border_1()
             .map(|d| {
                 if binding.is_some() {
-                    d.bg(theme.material).border_color(theme.separator)
+                    // A card is told from the ground by its fill alone. Its
+                    // edge is kept, unseen, so both kinds are the same size.
+                    d.bg(theme.surface).border_color(gpui::transparent_black())
                 } else {
                     // No bulb yet: an outline waiting for one, not a card.
                     d.border_color(theme.line_strong)

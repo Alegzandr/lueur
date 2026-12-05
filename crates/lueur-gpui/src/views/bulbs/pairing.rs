@@ -466,7 +466,7 @@ impl BulbsPage {
         let say = |text: SharedString| {
             div()
                 .text_size(px(size::T_LG))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(text)
         };
@@ -720,8 +720,7 @@ impl BulbsPage {
                 div()
                     .text_color(theme.text)
                     .when(i == 0, |d| {
-                        d.text_size(px(size::T_LG))
-                            .font_weight(FontWeight::SEMIBOLD)
+                        d.text_size(px(size::T_LG)).font_weight(FontWeight::MEDIUM)
                     })
                     .child(line)
             }))
@@ -810,7 +809,7 @@ impl BulbsPage {
                     .child(
                         div()
                             .w(px(220.0))
-                            .rounded(px(8.0))
+                            .rounded(px(size::R_MD))
                             .border_1()
                             .border_color(if shown.is_some() {
                                 theme.danger

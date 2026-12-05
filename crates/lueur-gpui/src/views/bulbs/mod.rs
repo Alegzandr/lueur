@@ -57,7 +57,7 @@ pub struct BulbsPage {
     tips_open: Option<bool>,
     /// The technical detail of a failed pairing, shown on request.
     detail_open: bool,
-    /// The bulb whose "Use for…" list is open.
+    /// The bulb whose "Choose its light" list is open.
     menu: Option<String>,
     /// That list's scroll, back at the top each time a list opens.
     menu_scroll: SmoothScroll,
@@ -448,17 +448,22 @@ impl Render for BulbsPage {
             .max_w(px(if has_lights { 1240.0 } else { 820.0 }))
             .flex()
             .flex_col()
-            .gap(px(size::S5))
-            .child(header)
-            // Always present, so each change to the pairing or the import,
-            // and each device to check, is read out.
+            .gap(px(size::S6))
             .child(
                 div()
-                    .id("bulbs-status")
-                    .role(Role::Status)
-                    .aria_label(SharedString::from(format!("{said} {}", self.check_news)))
-                    .size_0()
-                    .overflow_hidden(),
+                    .child(header)
+                    // Always present, so each change to the pairing or the
+                    // import, and each device to check, is read out. It sits
+                    // with the header so the column's gap is not counted
+                    // twice around something that takes no room.
+                    .child(
+                        div()
+                            .id("bulbs-status")
+                            .role(Role::Status)
+                            .aria_label(SharedString::from(format!("{said} {}", self.check_news)))
+                            .size_0()
+                            .overflow_hidden(),
+                    ),
             )
             .children(check)
             .children(pairing)

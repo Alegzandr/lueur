@@ -284,7 +284,8 @@ impl SharePage {
             ));
 
         // An offer waits on the user: its edge and its glyph are amber, and
-        // its heading says what it is.
+        // its heading says what it is. The edge carries that state, so it
+        // stays; the offer has no fill of its own over its half's card.
         div()
             .id(key("offer"))
             .role(Role::Group)
@@ -293,8 +294,7 @@ impl SharePage {
             .flex_col()
             .gap(px(size::S3))
             .p(px(size::S4))
-            .rounded(px(size::R_LG))
-            .bg(theme.material)
+            .rounded(px(size::R_MD))
             .border_1()
             .border_color(theme.active)
             .child(
@@ -312,7 +312,7 @@ impl SharePage {
                             .flex_1()
                             .min_w_0()
                             .text_size(px(size::T_LG))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text)
                             .child(title),
                     )
@@ -325,14 +325,13 @@ impl SharePage {
                             .child(ui::icon("info", 16.0, false, theme.text_3)),
                     ),
             )
+            // The bulbs offered, in a well told by its fill alone.
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .rounded(px(size::R_MD))
-                    .bg(theme.material)
-                    .border_1()
-                    .border_color(theme.separator)
+                    .rounded(px(size::R_SM))
+                    .bg(theme.sunken)
                     .children(rows),
             )
             .children(keys.map(|k| {
@@ -357,7 +356,6 @@ impl SharePage {
             .items_center()
             .gap(px(size::S2))
             .text_size(px(size::T_SM))
-            .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_2)
             .child(t(cx, "share_visible_short"))
             .child(ui::switch(
@@ -743,8 +741,6 @@ fn tile(glyph: &str, lit: bool, theme: &Theme) -> Div {
         .justify_center()
         .rounded_full()
         .bg(if lit { theme.active_soft } else { theme.sunken })
-        .border_1()
-        .border_color(theme.separator)
         .child(ui::icon(
             glyph,
             18.0,
@@ -766,7 +762,7 @@ fn still_state(glyph: Div, title: SharedString, more: Div, theme: &Theme) -> Div
         .child(
             div()
                 .text_size(px(size::T_LG))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .text_center()
                 .child(title),
@@ -803,8 +799,10 @@ fn breathing(theme: &Theme, reduce: bool, words: SharedString) -> Div {
         .child(words)
 }
 
-/// One half of the page: its heading, what stands on the heading's right,
-/// and its content, centred when it is only a state.
+/// One half of the page: its heading on the page's ground, starting on its
+/// card's left edge as on the other pages, what stands on the heading's
+/// right, and under them the card with its content, centred when it is
+/// only a state.
 fn panel(
     id: &'static str,
     title: SharedString,
@@ -818,8 +816,7 @@ fn panel(
         .min_w_0()
         .flex()
         .flex_col()
-        .p(px(size::S5))
-        .gap(px(size::S4))
+        .gap(px(size::S3))
         .child(
             div()
                 .flex()
@@ -837,11 +834,10 @@ fn panel(
                 .children(right),
         )
         .child(
-            div()
+            ui::card(theme)
                 .flex_1()
-                .flex()
-                .flex_col()
-                .when(centred, |d| d.justify_center().py(px(size::S5)))
+                .p(px(size::S5))
+                .when(centred, |d| d.justify_center().py(px(size::S6)))
                 .child(body),
         )
 }
@@ -872,15 +868,15 @@ impl Render for SharePage {
         };
         let room = viewport.height - px(bar + size::S3 + size::S6);
 
-        let halves = ui::card(&theme)
+        // Each half is a section like those of the other pages: a heading,
+        // then its card. Side by side they share the height; stacked, the
+        // second heading keeps the room a section has above it.
+        let halves = div()
             .flex_1()
-            .when(wide, |d| d.flex_row())
+            .flex()
+            .when(wide, |d| d.flex_row().gap(px(size::S5)))
+            .when(!wide, |d| d.flex_col().gap(px(size::S6)))
             .child(receive)
-            .child(if wide {
-                div().w(px(1.0)).my(px(size::S5)).bg(theme.separator)
-            } else {
-                div().h(px(1.0)).mx(px(size::S5)).bg(theme.separator)
-            })
             .child(send);
 
         let page = div()
@@ -891,7 +887,7 @@ impl Render for SharePage {
             .when(wide, |d| d.min_h(room))
             .flex()
             .flex_col()
-            .gap(px(size::S5))
+            .gap(px(size::S6))
             .child(
                 div()
                     .flex()

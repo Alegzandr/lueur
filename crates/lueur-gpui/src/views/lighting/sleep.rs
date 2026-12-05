@@ -329,7 +329,7 @@ impl LightingPage {
                         .child(
                             div()
                                 .text_size(px(size::T_MD))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text)
                                 .child(state),
                         )

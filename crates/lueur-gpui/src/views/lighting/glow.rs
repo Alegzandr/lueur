@@ -1,15 +1,20 @@
-//! The glow behind Lighting, worked out as the WebGL shader of the Tauri
-//! versions worked it out, pool for pool and pixel for pixel: each pool falls
-//! off as a Gaussian bell that reaches zero at its edge, the pools add up as
-//! light does, the sum is made more saturated, as coloured light on a wall
-//! looks, and laid over the page with the theme's strength.
+//! The glow behind Lighting, worked out much as the WebGL shader of the Tauri
+//! versions worked it out: each pool falls off as a Gaussian bell that
+//! reaches zero at its edge, the pools add up as light does, the sum is made
+//! more saturated, as coloured light on a wall looks, and laid over the page
+//! with the theme's strength.
 //!
-//! It is drawn into a small image, a sixth of the page across, which the GPU
-//! stretches over the page with bilinear filtering: a bell this wide changes
-//! too slowly for the stretch to show, and working the pixels out costs a
+//! A pool is two bells on one centre: a small bright core and a fainter halo
+//! around it. A single wide bell, as the shader had, laid a faint amber over
+//! half the page, and faint amber over a dark grey is brown; a bright core
+//! with a short halo reads as a lamp on a wall.
+//!
+//! It is drawn into a small image, a quarter of the page across, which the
+//! GPU stretches over the page with bilinear filtering: the bells change too
+//! slowly for the stretch to show, and working the pixels out costs a
 //! fraction of a millisecond, even at 240 frames a second. A bell is the
-//! product of a bell across and a bell down, so each pool only costs one
-//! multiplication per pixel.
+//! product of a bell across and a bell down, so each pool only costs two
+//! multiplications per pixel.
 //!
 //! A faint glow spans few of the 256 levels a screen shows, and rounded to
 //! them it falls into bands. The shader dithered each pixel; here a fixed
@@ -30,13 +35,32 @@ pub struct Pool {
 
 /// Where a pool's light reaches, as a square around it in page pixels
 /// (left, top, side): the dither is laid there and nowhere else.
-pub fn reach_square(p: &Pool, (w, h): (f32, f32)) -> (f32, f32, f32) {
-    let reach = w.max(h) * (0.32 + 0.12 * p.level);
-    (p.x * w - reach, p.y * h - reach, 2.0 * reach)
+pub fn reach_square(p: &Pool, page: (f32, f32)) -> (f32, f32, f32) {
+    let reach = reach(p.level, page);
+    (p.x * page.0 - reach, p.y * page.1 - reach, 2.0 * reach)
 }
 
-/// The pixels of the page's side the glow image has per pixel.
-pub const SHRINK: f32 = 6.0;
+/// How far a pool's halo reaches, as a share of the page's longer side: this
+/// much for the faintest light, and `HALO_GROWTH` more at full brightness.
+const HALO_REACH: f32 = 0.15;
+const HALO_GROWTH: f32 = 0.05;
+
+/// How far the core reaches, as a share of the halo's reach.
+const CORE_REACH: f32 = 0.4;
+
+/// How opaque the halo and the core are at the centre of a light at full
+/// brightness, before the theme's strength. Together they stay under one.
+const HALO_WEIGHT: f32 = 0.38;
+const CORE_WEIGHT: f32 = 0.5;
+
+/// Where a pool's light ends, in page pixels from its centre.
+fn reach(level: f32, (w, h): (f32, f32)) -> f32 {
+    w.max(h) * (HALO_REACH + HALO_GROWTH * level)
+}
+
+/// The pixels of the page's side the glow image has per pixel. The core of
+/// the dimmest pool is still several of these wide.
+pub const SHRINK: f32 = 4.0;
 
 /// Where the bell meets zero: exp(-4.5), as the shader cut it.
 const EDGE: f32 = 0.011_109;
@@ -68,36 +92,43 @@ pub fn render(
     // The premultiplied sum of the pools, as the shader's `sum`.
     let mut sum = vec![[0.0f32; 4]; tw * th];
     let (sx, sy) = (w / tw as f32, h / th as f32);
-    let mut across = vec![0.0f32; tw];
-    let mut down = vec![0.0f32; th];
+    // The halo's bell and the core's, across and down.
+    let mut across = vec![(0.0f32, 0.0f32); tw];
+    let mut down = vec![(0.0f32, 0.0f32); th];
+    // A bell cut so that it meets zero at its reach.
+    let cut = |b: f32| (b - EDGE).max(0.0) / (1.0 - EDGE);
     for p in pools {
         if p.level <= 0.0 {
             continue;
         }
-        // The pool's reach; the eye reads a dim bulb as brighter than its
-        // share of full power.
-        let reach = w.max(h) * (0.32 + 0.12 * p.level);
-        let weight = 0.75 * p.level.powf(0.6);
+        // The eye reads a dim bulb as brighter than its share of full power.
+        let level = p.level.powf(0.6);
+        let halo = reach(p.level, (w, h));
+        let core = halo * CORE_REACH;
         let (cx, cy) = (p.x * w, p.y * h);
-        let bell = |d: f32| (-4.5 * (d / reach) * (d / reach)).exp();
+        let bells = |d: f32| {
+            let bell = |reach: f32| (-4.5 * (d / reach) * (d / reach)).exp();
+            (bell(halo), bell(core))
+        };
         for (i, v) in across.iter_mut().enumerate() {
-            *v = bell((i as f32 + 0.5) * sx - cx);
+            *v = bells((i as f32 + 0.5) * sx - cx);
         }
         for (j, v) in down.iter_mut().enumerate() {
-            *v = bell((j as f32 + 0.5) * sy - cy);
+            *v = bells((j as f32 + 0.5) * sy - cy);
         }
         let colour = p.rgb.map(|c| c / 255.0);
-        for (j, &dy) in down.iter().enumerate() {
-            if dy <= EDGE {
+        for (j, &(halo_y, core_y)) in down.iter().enumerate() {
+            // The core lies inside the halo: past the halo there is nothing.
+            if halo_y <= EDGE {
                 continue;
             }
             let row = &mut sum[j * tw..(j + 1) * tw];
-            for (cell, &dx) in row.iter_mut().zip(&across) {
-                let b = dx * dy;
-                if b <= EDGE {
+            for (cell, &(halo_x, core_x)) in row.iter_mut().zip(&across) {
+                let a = level
+                    * (HALO_WEIGHT * cut(halo_x * halo_y) + CORE_WEIGHT * cut(core_x * core_y));
+                if a <= 0.0 {
                     continue;
                 }
-                let a = weight * (b - EDGE) / (1.0 - EDGE);
                 cell[0] += colour[0] * a;
                 cell[1] += colour[1] * a;
                 cell[2] += colour[2] * a;
@@ -207,8 +238,10 @@ mod tests {
 
     #[test]
     fn a_pool_by_the_sidebar_fades_out_before_it() {
+        // Its centre stands just past the fade, its halo over the sidebar's
+        // side of the page.
         let pool = Pool {
-            x: 0.06,
+            x: 0.16,
             y: 0.5,
             rgb: [255.0, 255.0, 255.0],
             level: 1.0,

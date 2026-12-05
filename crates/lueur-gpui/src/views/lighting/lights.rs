@@ -4,7 +4,7 @@
 //! alone; a second click goes back to the whole room.
 
 use super::LightingPage;
-use super::controls::{Kind, btn, group_title, light_dot, light_wash};
+use super::controls::{Kind, RING, btn, group_title, light_dot, light_wash};
 use super::model::Room;
 use crate::i18n::{fill, pct, t, tn};
 use crate::state::View;
@@ -168,11 +168,7 @@ impl LightingPage {
                     div()
                         .truncate()
                         .text_size(px(size::T_MD))
-                        .font_weight(if bound {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if bound { theme.text } else { theme.text_2 })
                         .child(name.clone()),
                 )
@@ -193,10 +189,7 @@ impl LightingPage {
                                 .truncate()
                                 // An effect plays: its name in the amber of
                                 // light.
-                                .when(live, |d| {
-                                    d.text_color(theme.glow_text)
-                                        .font_weight(FontWeight::MEDIUM)
-                                })
+                                .when(live, |d| d.text_color(theme.glow_text))
                                 .child(sub.clone()),
                         )
                         .children(
@@ -233,15 +226,20 @@ impl LightingPage {
                     } else if is_open {
                         // Open: a neutral ink edge, never the amber of light.
                         d.bg(theme.material_hover)
-                            .border_2()
+                            .border(px(RING))
                             .border_color(theme.select)
                     } else {
+                        // The card is told from the ground by its fill. It
+                        // keeps the room of the open card's edge, clear, so
+                        // nothing moves when it opens.
                         d.bg(theme.material)
-                            .border_1()
-                            .border_color(theme.separator)
+                            .border(px(RING))
+                            .border_color(gpui::transparent_black())
                     }
                 })
-                .children(light_wash(&room, &id))
+                // The wash runs under the clear ring to the card's edge, but
+                // stays inside the ink edge of the open card.
+                .children(light_wash(&room, &id, if is_open { 0.0 } else { RING }))
                 .child(light_dot(&room, &id, 28.0, false, theme))
                 .child(text)
                 .child(action);
@@ -320,8 +318,7 @@ impl LightingPage {
                     .justify_between()
                     .gap(px(size::S3))
                     .min_h(px(28.0))
-                    .px(px(size::S1))
-                    .pb(px(size::S2))
+                    .pb(px(super::HEADING_BELOW))
                     .child(
                         div()
                             .flex()

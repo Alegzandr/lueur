@@ -1,6 +1,9 @@
 //! The Bulbs page's own controls: buttons in the sizes and looks DESIGN.md
 //! gives them (default, small, plain, icon, danger, disabled), the
 //! spinner, a light's disc, a disclosure, and a group's heading.
+//!
+//! An action written as plain words (`Look::Plain`) keeps the full height
+//! of a control even when small, so it is as easy to press as a button.
 
 use crate::state::Lueur;
 use crate::theme::{Theme, size};
@@ -22,8 +25,9 @@ pub enum Look {
     Primary,
     /// Transparent until pointed at.
     Plain,
-    /// A destructive action, plain with red words and a red wash when
-    /// pointed at.
+    /// A destructive action: plain, with a red wash when pointed at. As a
+    /// glyph it is grey like its neighbours until pointed at or reached
+    /// with the keyboard, so a row of lights does not end in red.
     Danger,
 }
 
@@ -48,7 +52,9 @@ pub fn btn(
         .when(!disabled, |d| d.on_click(on_click))
 }
 
-/// A square button holding a glyph, named for screen readers and in its tip.
+/// A square button holding a glyph, as large as any control. Its tip names
+/// what it does, since a glyph alone does not, and `label` says the same to
+/// screen readers.
 pub fn icon_btn(
     id: impl Into<ElementId>,
     glyph: &str,
@@ -58,16 +64,40 @@ pub fn icon_btn(
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let color = if look == Look::Danger {
-        theme.danger
+    let id: ElementId = id.into();
+    // The glyph is drawn in its own colour, not its button's: it follows
+    // the pointer over the button through a group named after the button.
+    let group = SharedString::from(format!("icon-btn-{id:?}"));
+    let danger = look == Look::Danger;
+    let (wash, lit) = if danger {
+        (theme.danger_soft, theme.danger)
     } else {
-        theme.text_2
+        (theme.surface_hover, theme.text)
     };
-    shell(id, look, true, false, theme)
+    let focus = theme.focus;
+    let fill = ui::hover_wash(ui::wash_id(&id), wash, size::R_MD);
+    ui::pressable(id, theme)
+        .group(group.clone())
+        .role(Role::Button)
         .aria_label(label)
         .tooltip(ui::tip(tip))
-        .w(px(24.0))
-        .child(ui::icon(glyph, 14.0, false, color))
+        .size(px(28.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(size::R_MD))
+        .active(|s| s.bg(theme.surface_pressed))
+        .child(fill)
+        // Reached with the keyboard, a destructive button shows its red
+        // wash inside the focus ring.
+        .when(danger, |d| {
+            d.focus_visible(move |s| s.border_2().border_color(focus).bg(wash))
+        })
+        .child(
+            ui::icon(glyph, 16.0, false, theme.text_2)
+                .group_hover(group, move |s| s.text_color(lit)),
+        )
         .on_click(on_click)
 }
 
@@ -82,9 +112,23 @@ fn shell(
     let (bg, hover, fg) = match look {
         Look::Primary => (theme.ink, theme.ink_hover, theme.on_ink),
         Look::Plain => (gpui::transparent_black(), theme.surface_hover, theme.text_2),
-        Look::Default => (theme.surface, theme.surface_hover, theme.text),
+        Look::Default => (theme.surface_2, theme.surface_hover, theme.text),
         Look::Danger => (gpui::transparent_black(), theme.danger_soft, theme.danger),
     };
+    // Held down, a button sinks: a darker fill and no lit edge.
+    let pressed = if look == Look::Primary {
+        theme.ink_pressed
+    } else {
+        theme.surface_pressed
+    };
+    let id: ElementId = id.into();
+    // The hover fill lies inside the border, when there is one.
+    let inner = if look == Look::Default {
+        size::R_MD - 1.0
+    } else {
+        size::R_MD
+    };
+    let wash = (!disabled).then(|| ui::hover_wash(ui::wash_id(&id), hover, inner));
     let base = if disabled {
         div().id(id)
     } else {
@@ -96,27 +140,34 @@ fn shell(
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .h(px(if small { 24.0 } else { 28.0 }))
-        .rounded(px(if small { 6.0 } else { 7.0 }))
+        .h(px(if small && look != Look::Plain {
+            24.0
+        } else {
+            28.0
+        }))
+        .rounded(px(size::R_MD))
         .text_size(px(if small { size::T_SM } else { size::T_MD }))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .bg(bg)
         .when(look == Look::Default, |d| {
-            d.border_1().border_color(theme.line)
+            d.border_1()
+                .border_color(theme.line)
+                .shadow(ui::lit_edge(theme))
         })
         .text_color(if disabled { theme.text_3 } else { fg })
         .when(disabled && look == Look::Primary, |d| d.opacity(0.55))
         .when(!disabled, |d| {
             d.hover(move |s| {
-                let s = s.bg(hover);
                 if look == Look::Plain {
                     s.text_color(theme.text)
                 } else {
                     s
                 }
             })
+            .active(move |s| s.bg(pressed).shadow(Vec::new()))
         })
+        .children(wash)
 }
 
 /// "Working": a glyph turning. It turns for as long as the work goes on, so
@@ -143,7 +194,9 @@ pub fn spinner(
 }
 
 /// A section's heading, a level-2 heading for screen readers, with what
-/// stands on its right. `focus` lets the page move the keyboard to it.
+/// stands on its right. `focus` lets the page move the keyboard to it. It
+/// is drawn as on every page (`ui::section`), starts where the card under
+/// it does, and sits nearer that card than what is above it.
 pub fn group_head(
     id: impl Into<ElementId>,
     title: SharedString,
@@ -156,9 +209,8 @@ pub fn group_head(
         .items_center()
         .justify_between()
         .gap(px(size::S3))
-        .min_h(px(24.0))
-        .px(px(size::S1))
-        .pb(px(size::S2))
+        .min_h(px(28.0))
+        .pb(px(size::S3))
         .child(
             div()
                 .id(id)
@@ -166,10 +218,7 @@ pub fn group_head(
                 .aria_level(2)
                 .aria_label(title.clone())
                 .when_some(focus, |d, f| d.track_focus(f))
-                .text_size(px(size::T_LG))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text)
-                .child(title),
+                .child(ui::section(title, theme)),
         )
         .children(right)
 }

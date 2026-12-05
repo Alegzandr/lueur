@@ -1,7 +1,7 @@
 //! The Lighting page's own pieces: its buttons in their four kinds and two
-//! sizes, the room's framed photographs, the lamp dot, a light's disc, the
-//! zone badge, and a slider whose track is a gradient (the warmth and the
-//! hue).
+//! sizes, the room's framed photographs, the lamp dot, a light's disc and the
+//! wash it casts on its card, the zone badge, and a slider whose track is a
+//! gradient (the warmth and the hue).
 
 use super::model::{Room, kelvin_rgb, tint_rgb};
 use crate::theme::{Theme, oklch, size};
@@ -14,6 +14,32 @@ use gpui::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// The card left around a framed photograph, its ring included: with it the
+/// picture's `R_MD` corners run parallel to the card's `R_LG` ones.
+pub const FRAME: f32 = 6.0;
+/// The ring a tile or a card keeps for its state (playing, open, focused),
+/// clear the rest of the time so nothing moves when it shows.
+pub const RING: f32 = 2.0;
+
+/// How far across its card a lit light's wash reaches, as a share of the
+/// card's width.
+const WASH_REACH: f32 = 0.45;
+/// The wash at its strongest, against the card's left edge, for a light at
+/// full brightness.
+const WASH_ALPHA: f32 = 0.2;
+/// How far the wash's colour is brought to white: a low amber over grey reads
+/// as brown, a lighter one stays gold.
+const WASH_LIFT: f32 = 0.4;
+/// The glow round a lit disc: how far it spreads, in diameters, and how
+/// strong it is at full brightness.
+const DOT_GLOW_REACH: f32 = 1.0;
+const DOT_GLOW_ALPHA: f32 = 0.55;
+
+/// A colour brought `by` of the way to white.
+fn lifted(c: [u8; 3], by: f32) -> [u8; 3] {
+    c.map(|v| (f32::from(v) + (255.0 - f32::from(v)) * by.clamp(0.0, 1.0)).round() as u8)
+}
 
 /// A colour from its 0..=255 channels.
 pub fn rgb8([r, g, b]: [u8; 3], a: f32) -> Hsla {
@@ -52,14 +78,25 @@ pub fn btn(
     let (bg, hover, fg) = match kind {
         Kind::Primary => (theme.ink, theme.ink_hover, theme.on_ink),
         Kind::Plain => (gpui::transparent_black(), theme.surface_hover, theme.text_2),
-        Kind::Danger => (theme.surface, theme.danger_soft, theme.danger),
-        Kind::Default => (theme.surface, theme.surface_hover, theme.text),
+        Kind::Danger => (theme.surface_2, theme.danger_soft, theme.danger),
+        Kind::Default => (theme.surface_2, theme.surface_hover, theme.text),
     };
+    // Held down, a button sinks: a darker fill and no lit edge.
+    let pressed = if kind == Kind::Primary {
+        theme.ink_pressed
+    } else {
+        theme.surface_pressed
+    };
+    let raised = kind == Kind::Default || kind == Kind::Danger;
     let fg = if disabled && kind != Kind::Primary {
         theme.text_3
     } else {
         fg
     };
+    let id: ElementId = id.into();
+    // The hover fill lies inside the border, when there is one.
+    let inner = if raised { size::R_MD - 1.0 } else { size::R_MD };
+    let wash = (!disabled).then(|| crate::ui::hover_wash(crate::ui::wash_id(&id), hover, inner));
     pressable(id, theme)
         .role(Role::Button)
         .flex_none()
@@ -69,29 +106,30 @@ pub fn btn(
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .rounded(px(if small { 6.0 } else { 7.0 }))
+        .rounded(px(size::R_MD))
         .bg(bg)
-        .when(kind == Kind::Default || kind == Kind::Danger, |d| {
-            d.border_1().border_color(theme.line).shadow_xs()
+        .when(raised, |d| {
+            d.border_1()
+                .border_color(theme.line)
+                .shadow(crate::ui::lit_edge(theme))
         })
         .when(disabled, |d| {
             d.cursor_default()
                 .when(kind == Kind::Primary, |d| d.opacity(0.5))
         })
-        .when(!disabled, |d| d.hover(move |s| s.bg(hover)))
+        .when(!disabled, |d| {
+            d.active(move |s| s.bg(pressed).shadow(Vec::new()))
+        })
+        .children(wash)
         .text_color(fg)
         .text_size(px(size::T_MD))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
 }
 
-/// A section's heading on the page, bold in the text's own ink.
+/// A section's heading on the page: the one every page uses.
 pub fn group_title(text: SharedString, theme: &Theme) -> Div {
-    div()
-        .text_size(px(size::T_LG))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme.text)
-        .child(text)
+    crate::ui::section(text, theme)
 }
 
 /// A lit dot: something giving light now, or waiting on you, in the one
@@ -123,11 +161,18 @@ fn swatch(mode: &str) -> ([u8; 3], [u8; 3]) {
 /// A light as it glows now, drawn round: its white or colour, fainter as it
 /// dims, the gradient of the effect it plays, a hollow ring while off, a
 /// dashed one with no bulb. What a bulb gives is content, so its real colour
-/// belongs here. `edge` rings it with the page's ground, for a stack.
+/// belongs here. Lit, it glows in its own colour about as far as it is wide,
+/// as a lamp does: light rather than depth, so the glow has no offset. `edge`
+/// rings it with the page's ground, for a stack.
 pub fn light_dot(room: &Room, id: &str, diameter: f32, edge: bool, theme: &Theme) -> Div {
     let bound = room.bound(id);
     let on = bound && room.on(id);
-    let hairline = oklch(0.0, 0.0, 0.0, 0.12);
+    let glow = |c: [u8; 3], strength: f32| {
+        vec![
+            BoxShadow::new(px(0.0), px(0.0), rgb8(c, DOT_GLOW_ALPHA * strength))
+                .blur_radius(px(diameter * DOT_GLOW_REACH)),
+        ]
+    };
     let dot = div().flex_none().size(px(diameter)).rounded_full();
     let dot = if !bound {
         dot.border_1()
@@ -142,22 +187,12 @@ pub fn light_dot(room: &Room, id: &str, diameter: f32, edge: bool, theme: &Theme
             linear_color_stop(rgb8(a, 1.0), 0.0),
             linear_color_stop(rgb8(b, 1.0), 1.0),
         ))
-        .border_1()
-        .border_color(hairline)
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(0.0), theme.active.opacity(0.45))
-                .blur_radius(px(diameter * 0.45)),
-        ])
+        .shadow(glow(a, 1.0))
     } else {
         let s = room.state(id);
         let c = tint_rgb(s.tint);
         let strength = (40.0 + 0.6 * f32::from(s.bright)) / 100.0;
-        dot.bg(rgb8(c, strength))
-            .border_1()
-            .border_color(hairline)
-            .shadow(vec![
-                BoxShadow::new(px(0.0), px(0.0), rgb8(c, 0.45)).blur_radius(px(diameter * 0.45)),
-            ])
+        dot.bg(rgb8(c, strength)).shadow(glow(c, strength))
     };
     if edge {
         div()
@@ -171,10 +206,13 @@ pub fn light_dot(room: &Room, id: &str, diameter: f32, edge: bool, theme: &Theme
     }
 }
 
-/// The light a lit bulb casts on its own card: a wash of its real colour,
-/// strongest behind the disc and gone three quarters across, deeper as
-/// it brightens. None while it is off. Laid over the card, under its content.
-pub fn light_wash(room: &Room, id: &str) -> Option<Div> {
+/// The light a lit bulb casts on its own card: a wash of its colour against
+/// the edge its disc sits by, gone before the middle of the card, deeper as
+/// it brightens. The colour is lightened first, so that a warm white leaves
+/// the card gold, not brown. None while it is off. Laid over the card, under
+/// its content; `bleed` is the width of the card's own ring, which the wash
+/// runs under so that it reaches the card's edge.
+pub fn light_wash(room: &Room, id: &str, bleed: f32) -> Option<Div> {
     if !room.bound(id) || !room.on(id) {
         return None;
     }
@@ -184,18 +222,19 @@ pub fn light_wash(room: &Room, id: &str) -> Option<Div> {
         let s = room.state(id);
         (tint_rgb(s.tint), (30.0 + 0.7 * f32::from(s.bright)) / 100.0)
     };
-    let alpha = 0.32 * strength;
+    let c = lifted(c, WASH_LIFT);
     Some(
         div()
             .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+            .top(px(-bleed))
+            .bottom(px(-bleed))
+            .left(px(-bleed))
+            .right(px(-bleed))
             .rounded(px(size::R_LG))
             .bg(linear_gradient(
                 90.0,
-                linear_color_stop(rgb8(c, alpha), 0.0),
-                linear_color_stop(rgb8(c, 0.0), 0.75),
+                linear_color_stop(rgb8(c, WASH_ALPHA * strength), 0.0),
+                linear_color_stop(rgb8(c, 0.0), WASH_REACH),
             )),
     )
 }
@@ -212,21 +251,23 @@ pub fn zone_badge(edge: lueur_core::geometry::ScreenEdge, letter: SharedString) 
     let ink = oklch(0.2, 0.0, 0.0, 1.0);
     div()
         .flex_none()
-        .size(px(15.0))
+        .size(px(16.0))
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
         .bg(c)
         .text_color(ink)
-        .text_size(px(9.5))
-        .font_weight(FontWeight::BOLD)
+        .text_size(px(size::T_XS))
+        .line_height(px(16.0))
+        .font_weight(FontWeight::MEDIUM)
         .child(letter)
 }
 
 /// One of the room's photographs, framed: it covers its box (the caller
-/// sizes it), held a little above its middle, with 6px corners and a
-/// hairline edge. `zoom` brings it closer from its middle (shared, so an
+/// sizes it), held a little above its middle, its corners rounded by
+/// `radius`. The card around it is its frame, so it has no edge of its own.
+/// `zoom` brings it closer from its middle (shared, so an
 /// animation can move it); `tint` lays the colour of a light set by hand
 /// over the neutral room.
 pub fn picture(path: &'static str, zoom: Rc<Cell<f32>>, tint: Option<[u8; 3]>, radius: f32) -> Div {
@@ -251,15 +292,6 @@ pub fn picture(path: &'static str, zoom: Rc<Cell<f32>>, tint: Option<[u8; 3]>, r
                     .bg(rgb8(c, 0.42)),
             )
         })
-        // A hairline keeps a bright picture's edge on a white card.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(radius))
-                .border_1()
-                .border_color(oklch(0.0, 0.0, 0.0, 0.14)),
-        )
 }
 
 /// A photograph drawn to cover its box: brought `zoom` times closer, held
@@ -501,4 +533,14 @@ pub fn hue_stops() -> Vec<Hsla> {
         .into_iter()
         .map(|h| rgb8(super::model::hue_rgb(h), 1.0))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_lifted_colour_goes_towards_white() {
+        assert_eq!(super::lifted([255, 100, 0], 0.0), [255, 100, 0]);
+        assert_eq!(super::lifted([255, 100, 0], 0.4), [255, 162, 102]);
+        assert_eq!(super::lifted([255, 100, 0], 1.0), [255, 255, 255]);
+    }
 }

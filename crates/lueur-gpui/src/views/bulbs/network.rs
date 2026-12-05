@@ -15,7 +15,7 @@ use gpui::{
 };
 use lueur_core::device::DiscoveredDevice;
 
-/// What "Use for…" can give a bulb to.
+/// What "Choose its light" can give a bulb to.
 #[derive(Clone)]
 enum Target {
     Light(String),
@@ -86,7 +86,7 @@ impl BulbsPage {
         let title = |text: SharedString| {
             div()
                 .text_color(theme.text)
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .child(text)
         };
         div()
@@ -327,9 +327,9 @@ impl BulbsPage {
             .into_any_element()
     }
 
-    /// "Use for…": a button that opens the list of the lights still
-    /// without a bulb, and a new light. Escape closes it; the arrows move
-    /// through it.
+    /// "Choose its light": a button that opens the list of the lights
+    /// still without a bulb, and a new light. Escape closes it; the arrows
+    /// move through it.
     fn use_for(
         &mut self,
         d: &DiscoveredDevice,
@@ -360,15 +360,15 @@ impl BulbsPage {
             .role(Role::Button)
             .aria_label(SharedString::from(aria))
             .aria_expanded(open)
-            .h(px(26.0))
-            .max_w(px(180.0))
+            .h(px(28.0))
+            .max_w(px(200.0))
             .pl(px(size::S3))
             .pr(px(size::S2))
             .flex()
             .flex_none()
             .items_center()
             .gap(px(size::S2))
-            .rounded(px(7.0))
+            .rounded(px(size::R_MD))
             .bg(theme.surface)
             .border_1()
             .border_color(theme.line)
@@ -447,7 +447,7 @@ impl BulbsPage {
                             .id(ElementId::Name(format!("use-{}-list", d.id).into()))
                             .role(Role::Menu)
                             .on_key_down(keys)
-                            .mt(px(30.0))
+                            .mt(px(32.0))
                             .min_w(px(180.0))
                             .max_h(px(320.0))
                             .smooth_scroll_y(&self.menu_scroll)
