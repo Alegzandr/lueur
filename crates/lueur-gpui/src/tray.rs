@@ -117,9 +117,11 @@ mod imp {
             }
         };
         let items = picks.clone();
-        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+        // The handler it replaces is handed back; there is none before
+        // this one.
+        let _ = MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
             let _ = items.try_send(Pick::Item(e.id.0));
-        }));
+        })));
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
