@@ -74,11 +74,11 @@ pub fn follow_reduced_motion(cx: &mut App) {
         };
         if read.is_ok() {
             cx.set_reduce_motion(!animate.as_bool());
-            crate::ui::motion::set_still(!animate.as_bool());
         }
     }
-    #[cfg(not(windows))]
-    let _ = cx;
+    // The controls are built without an `App` at hand, so they are told
+    // too, on every system.
+    crate::ui::motion::set_still(cx.reduce_motion());
 }
 
 /// Ctrl (⌘ on a Mac) and 1 to 5 switch page, in the sidebar's order, and
