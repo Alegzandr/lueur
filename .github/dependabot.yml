@@ -25,6 +25,9 @@ updates:
       # notify-rust.
       - dependency-name: "zbus"
         update-types: ["version-update:semver-major"]
+      # xcap 0.9.11 brings a second copy of zbus on Linux and captures the
+      # screen another way on macOS: it is taken by hand, once tried.
+      - dependency-name: "xcap"
   # The workflows pin actions by commit; this keeps the pins current.
   - package-ecosystem: github-actions
     directory: /
