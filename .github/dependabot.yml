@@ -4,9 +4,27 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Two pull requests rather than one: the patches, which never ask for a
+    # change of code, and the minor versions, which do for a crate still at
+    # 0.x. A major version comes alone. In one group, a single update that
+    # broke the build held every other one back.
     groups:
-      cargo:
+      patches:
         patterns: ["*"]
+        update-types: ["patch"]
+      minors:
+        patterns: ["*"]
+        update-types: ["minor"]
+    ignore:
+      # GPUI, AccessKit, cpal and xcap share one version of `windows` with
+      # Lueur; a newer one here would be a second copy whose types do not
+      # match theirs. It moves when GPUI's does.
+      - dependency-name: "windows"
+      - dependency-name: "windows-core"
+      # The same for zbus on Linux, shared with AccessKit, ashpd and
+      # notify-rust.
+      - dependency-name: "zbus"
+        update-types: ["version-update:semver-major"]
   # The workflows pin actions by commit; this keeps the pins current.
   - package-ecosystem: github-actions
     directory: /
