@@ -386,8 +386,8 @@ answer keeps its record.
 
 ### Prerequisites
 
-- [Rust](https://rustup.rs/) 1.90+. Lueur is Rust only: there is no npm step
-  to build, run, sign or release it.
+- [Rust](https://rustup.rs/) 1.100+, the version GPUI builds with. Lueur is
+  Rust only: there is no npm step to build, run, sign or release it.
 
 **Linux** also needs the GPUI, audio and capture system libraries. One
 command installs them on Debian/Ubuntu (24.04 or later), Fedora and Arch, and

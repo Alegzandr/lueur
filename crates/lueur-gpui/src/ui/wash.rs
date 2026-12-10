@@ -7,8 +7,8 @@
 use crate::ui::motion;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Position, Style, Window, fill, px, relative,
+    InspectorElementId, LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Position,
+    Style, Window, fill, px, relative,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -71,14 +71,6 @@ pub fn hover_wash(id: impl Into<ElementId>, color: Hsla, radius: f32) -> HoverWa
         id: id.into(),
         color,
         radius,
-    }
-}
-
-impl IntoElement for HoverWash {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

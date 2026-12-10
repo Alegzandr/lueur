@@ -236,9 +236,14 @@ pub fn open_main(cx: &mut App) {
         window.on_window_should_close(cx, should_close);
         cx.new(|cx| MainWindow::new(window, cx))
     });
-    if let Err(e) = opened {
-        log::error!("cannot open the window: {e}");
-    }
+    // GPUI opens a window on the next turn of its loop. Dropping the task
+    // before then would cancel it.
+    cx.spawn(async move |_| {
+        if let Err(e) = opened.await {
+            log::error!("cannot open the window: {e}");
+        }
+    })
+    .detach();
 }
 
 /// Restart into the update installed while the app ran, handing the bulbs

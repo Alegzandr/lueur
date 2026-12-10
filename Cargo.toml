@@ -18,15 +18,16 @@ version = "0.25.0"
 edition = "2024"
 license = "MIT"
 authors = ["Lueur contributors"]
-rust-version = "1.90"
+rust-version = "1.100"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# GPUI, Zed's UI framework, from Zed's own repository at one pinned commit:
-# it has no stable release, and its API moves. Bump both together.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "2dcdc4f21629f7637777fe120e6dffb68dc22486" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "2dcdc4f21629f7637777fe120e6dffb68dc22486" }
+# GPUI, Zed's UI framework, from its own repository (zed-industries/gpui,
+# Apache-2.0) as published on crates.io. Its API still moves between minor
+# versions. Bump both together.
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 
 # Release builds optimise across crates: a smaller binary, and the frame loop
 # inlines through the core crate. Slower to link, which only CI pays.

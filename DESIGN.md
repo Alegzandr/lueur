@@ -161,7 +161,8 @@ than decoration: controls with a faint lit top edge and a real pressed state,
 motion that is short and physical, numbers that line up. The window has one
 theme, a dark one, made for the dim room it is opened in.
 
-The window is drawn with GPUI, Zed's interface framework, in Rust. Its
+The window is drawn with GPUI, Zed's interface framework, in Rust
+([zed-industries/gpui](https://github.com/zed-industries/gpui), from crates.io). Its
 tokens live in `crates/lueur-gpui/src/theme.rs`, which is the source of
 truth: the colours in OKLCH, as this file writes them, turned into sRGB,
 and the spaces, corners and type sizes in pixels. The room plan's own colours (the zones, the floor, the walls) are in

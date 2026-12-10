@@ -15,8 +15,8 @@ use crate::i18n::{Lang, text};
 use crate::theme::{Theme, size};
 use gpui::{
     App, AsyncApp, Bounds, Context, FontWeight, IntoElement, QuitMode, Render, Role, SharedString,
-    Window, WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions, div, img,
-    prelude::*, px, relative,
+    Task, Window, WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions, div,
+    img, prelude::*, px, relative,
 };
 use lueur_shell::Shell;
 use lueur_shell::update::{self, Failure, Progress, Stage, Updater};
@@ -66,6 +66,7 @@ pub fn launch(started: Started, cx: &mut App) {
     let reports = check_in_background(Arc::clone(&updater), true);
 
     cx.spawn(async move |cx| {
+        let splash = splash.await;
         let shown = Instant::now();
         let mut result = Err(Failure::Fetch("the update check stopped".into()));
         while let Ok(report) = reports.recv().await {
@@ -190,7 +191,7 @@ fn show(splash: Option<WindowHandle<Splash>>, progress: Progress, cx: &mut Async
 
 /// The splash follows the language the settings force, or the system's, as
 /// the main window does.
-fn open_splash(shell: &Shell, cx: &mut App) -> Option<WindowHandle<Splash>> {
+fn open_splash(shell: &Shell, cx: &mut App) -> Task<Option<WindowHandle<Splash>>> {
     let interface = shell.lock_config().map(|c| c.interface).unwrap_or_default();
     let lang = Lang::resolve(interface.language);
     let theme = Theme::dark();
@@ -211,21 +212,22 @@ fn open_splash(shell: &Shell, cx: &mut App) -> Option<WindowHandle<Splash>> {
         icon: app::window_icon(),
         ..Default::default()
     };
-    let opened = cx.open_window(options, |_, cx| {
+    let opened = cx.open_window(options, move |_, cx| {
         cx.new(|_| Splash {
             lang,
             theme,
             progress: Progress::default(),
         })
     });
-    match opened {
+    // GPUI opens a window on the next turn of its loop.
+    cx.spawn(async move |_| match opened.await {
         Ok(handle) => Some(handle),
         Err(e) => {
             // The check goes on without anything to show it.
             log::error!("cannot open the splash: {e}");
             None
         }
-    }
+    })
 }
 
 /// The app's name, what is happening, and a thin meter while a download

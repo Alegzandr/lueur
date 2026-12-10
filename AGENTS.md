@@ -18,7 +18,9 @@ and no npm step.
   live loops, the bulbs, secrets, the background workers, the updates and
   the commands a window calls (`service.rs`), behind a `Host` the window
   implements.
-- `crates/lueur-gpui/`: the window and the tray, drawn with GPUI over
+- `crates/lueur-gpui/`: the window and the tray, drawn with GPUI
+  (`gpui` and `gpui_platform` from crates.io, built from
+  [zed-industries/gpui](https://github.com/zed-industries/gpui)) over
   `lueur-shell`; it builds the `lueur` executable. Pages in
   `src/views/`, shared controls in `src/ui/`, design tokens in
   `src/theme.rs`, the splash and the hourly update check in `src/update.rs`.
