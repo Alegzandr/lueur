@@ -175,10 +175,7 @@ const REOPEN_AFTER: Duration = Duration::from_secs(60);
 impl Sink {
     fn open(dir: &Path, cap: u64) -> io::Result<Sink> {
         fs::create_dir_all(dir)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join(FILE))?;
+        let file = open_log(&dir.join(FILE))?;
         let size = file.metadata()?.len();
         Ok(Sink {
             dir: dir.to_path_buf(),
@@ -234,11 +231,7 @@ impl Sink {
 
     /// Open the log file again; on failure, leave it alone for a while.
     fn reopen(&mut self) {
-        self.file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dir.join(FILE))
-            .ok();
+        self.file = open_log(&self.dir.join(FILE)).ok();
         self.size = self
             .file
             .as_ref()
@@ -246,6 +239,17 @@ impl Sink {
             .map_or(0, |m| m.len());
         self.retry_at = self.file.is_none().then(|| Instant::now() + REOPEN_AFTER);
     }
+}
+
+/// The log file, opened to append. On Unix only its owner may read one it
+/// creates, as with the config beside it: a debug log names the bulbs, their
+/// addresses and this computer, which other accounts have no need to see.
+fn open_log(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 struct Logger {
@@ -502,6 +506,20 @@ mod tests {
         }
         assert_eq!(fs::metadata(dir.join(OLD_FILE)).unwrap().len(), 80);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        drop(sink);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_its_owner_reads_the_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lueur-logs-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut sink = Sink::open(&dir, 100).unwrap();
+        sink.write(b"line\n");
+        let mode = fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         drop(sink);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -30,8 +30,9 @@
 use semver::Version;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -60,6 +61,12 @@ pub const FAILED_FILE: &str = "update-failed.txt";
 /// Far above any release (tens of megabytes), so a broken or hostile server
 /// cannot fill the memory before the signature check refuses its file.
 const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
+
+/// Where the release publishes every update file, under its tag. The
+/// manifest is not signed: a doctored one could otherwise send the download,
+/// and with it the address of whoever runs Lueur, to any host. The signature
+/// would still refuse the file, but the request would have been made.
+const DOWNLOADS: &str = "https://github.com/Alegzandr/lueur/releases/download/";
 
 /// This build's version, the one every offered version is compared with.
 pub fn current_version() -> Version {
@@ -161,13 +168,41 @@ pub fn arch() -> &'static str {
 /// name it looks for first: an AppImage on Linux, an `.app` on macOS. A
 /// bare Windows executable has none.
 pub fn installer() -> Option<&'static str> {
-    if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some() {
+    if cfg!(target_os = "linux") && appimage().is_some() {
         Some("appimage")
     } else if cfg!(target_os = "macos") {
         Some("app")
     } else {
         None
     }
+}
+
+/// The AppImage this copy runs from, if it runs from one.
+///
+/// `$APPIMAGE` is only trusted while this executable lies inside the
+/// image's mount (`$APPDIR`). Both variables are inherited by every program
+/// an AppImage starts, so a Lueur started from another AppImage (a terminal,
+/// an editor) would otherwise take that one's file for its own, and an update
+/// would overwrite it.
+pub fn appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    trusted_appimage(
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+        &exe,
+    )
+}
+
+fn trusted_appimage(
+    image: Option<OsString>,
+    appdir: Option<OsString>,
+    exe: &Path,
+) -> Option<PathBuf> {
+    let (image, appdir) = (image?, appdir?);
+    if image.is_empty() || appdir.is_empty() || !exe.starts_with(&appdir) {
+        return None;
+    }
+    Some(PathBuf::from(image))
 }
 
 /// The platform names to look for, in the plugin's order:
@@ -179,6 +214,25 @@ pub fn targets(os: &str, arch: &str, installer: Option<&str>) -> Vec<String> {
     }
     targets.push(format!("{os}-{arch}"));
     targets
+}
+
+/// Whether `url` names a file of one of this project's releases:
+/// `DOWNLOADS`, then a tag and a file name, nothing else (no other folder,
+/// query or credentials), so the download can only ever go to GitHub.
+pub fn is_release_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(DOWNLOADS) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts.len() == 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && *part != "."
+                && *part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
+        })
 }
 
 /// Whether `offered` may replace `current`: only a strictly newer version.
@@ -213,6 +267,12 @@ pub fn pick(
             .cloned()
             .ok_or_else(|| format!("latest.json has none of {targets:?}"))?,
     };
+    if !is_release_url(&asset.url) {
+        return Err(format!(
+            "latest.json points outside the releases: {}",
+            asset.url
+        ));
+    }
     Ok(Some(Release {
         version: manifest.version.to_string(),
         asset,
@@ -404,10 +464,11 @@ mod platform {
     use std::path::{Path, PathBuf};
 
     /// Where the running AppImage is: `$APPIMAGE`, which its runtime sets,
+    /// when this process really runs from it (see [`super::appimage`]),
     /// otherwise this executable (the plugin's choice too).
     fn target() -> io::Result<PathBuf> {
-        match std::env::var_os("APPIMAGE") {
-            Some(path) => Ok(PathBuf::from(path)),
+        match super::appimage() {
+            Some(path) => Ok(path),
             None => std::env::current_exe()?.canonicalize(),
         }
     }
@@ -962,16 +1023,79 @@ mod tests {
 
     #[test]
     fn the_manifest_takes_a_leading_v_a_name_or_a_single_file() {
-        let m = parse_manifest(r#"{"name": "v1.2.3", "url": "https://x/y", "signature": "s"}"#)
-            .unwrap();
+        let url = "https://github.com/Alegzandr/lueur/releases/download/v1.2.3/Lueur.AppImage";
+        let m = parse_manifest(&format!(
+            r#"{{"name": "v1.2.3", "url": "{url}", "signature": "s"}}"#
+        ))
+        .unwrap();
         assert_eq!(m.version, v("1.2.3"));
         let r = pick(&m, &v("1.0.0"), &targets("linux", "x86_64", None))
             .unwrap()
             .unwrap();
-        assert_eq!(r.asset.url, "https://x/y");
+        assert_eq!(r.asset.url, url);
         assert!(parse_manifest(r#"{"version": "1.2.3"}"#).is_err());
         assert!(parse_manifest(r#"{"version": "one", "platforms": {}}"#).is_err());
         assert!(parse_manifest("not json").is_err());
+    }
+
+    #[test]
+    fn a_file_outside_the_releases_is_never_downloaded() {
+        let base = "https://github.com/Alegzandr/lueur/releases/download";
+        assert!(is_release_url(&format!(
+            "{base}/v0.19.0/Lueur_0.19.0_windows_x64_setup.exe"
+        )));
+        for url in [
+            "https://evil.example/Lueur.exe".to_string(),
+            "http://github.com/Alegzandr/lueur/releases/download/v1/Lueur.exe".into(),
+            "https://github.com/someone/else/releases/download/v1/Lueur.exe".into(),
+            "https://github.com/Alegzandr/lueur/releases/download/v1/../../x".into(),
+            format!("{base}/../../../other/repo/releases/download/v1/x"),
+            format!("{base}/v1/a/b"),
+            format!("{base}/v1/x?y=1"),
+            format!("{base}/v1/"),
+            format!("{base}//x"),
+            "https://github.com/Alegzandr/lueur/releases/download.evil.example/v1/x".into(),
+        ] {
+            assert!(!is_release_url(&url), "{url}");
+        }
+        let m = parse_manifest(
+            r#"{"version": "9.0.0", "url": "https://evil.example/x", "signature": "s"}"#,
+        )
+        .unwrap();
+        assert!(pick(&m, &v("1.0.0"), &targets("linux", "x86_64", None)).is_err());
+    }
+
+    #[test]
+    fn only_the_appimage_this_copy_runs_from_is_trusted() {
+        let os = |s: &str| Some(OsString::from(s));
+        let exe = Path::new("/tmp/.mount_LueurAb12/usr/bin/lueur");
+        assert_eq!(
+            trusted_appimage(
+                os("/home/u/Lueur.AppImage"),
+                os("/tmp/.mount_LueurAb12"),
+                exe
+            ),
+            Some(PathBuf::from("/home/u/Lueur.AppImage"))
+        );
+        // Inherited from another AppImage that started this copy.
+        let installed = Path::new("/home/u/.local/bin/lueur");
+        assert_eq!(
+            trusted_appimage(
+                os("/home/u/Term.AppImage"),
+                os("/tmp/.mount_TermZz"),
+                installed
+            ),
+            None
+        );
+        assert_eq!(
+            trusted_appimage(os("/home/u/Term.AppImage"), None, exe),
+            None
+        );
+        assert_eq!(
+            trusted_appimage(None, os("/tmp/.mount_LueurAb12"), exe),
+            None
+        );
+        assert_eq!(trusted_appimage(os("/x"), os(""), exe), None);
     }
 
     #[test]

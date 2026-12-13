@@ -49,10 +49,12 @@ pub fn launch(started: Started, cx: &mut App) {
     app::load_fonts(cx);
     app::follow_reduced_motion(cx);
     // An AppImage runs from a folder that goes away with it: a restart must
-    // start the AppImage itself, where the update was installed.
+    // start the AppImage itself, where the update was installed. Only the
+    // one this copy runs from: another AppImage that started Lueur leaves
+    // its own path in the environment.
     #[cfg(target_os = "linux")]
-    if let Some(appimage) = std::env::var_os("APPIMAGE") {
-        cx.set_restart_path(appimage.into());
+    if let Some(appimage) = update::appimage() {
+        cx.set_restart_path(appimage);
     }
     if !enabled() {
         app::run(started, cx);
