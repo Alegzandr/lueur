@@ -64,7 +64,7 @@ impl ToSdr {
     /// has nothing brighter than its full power, and keeping some of its
     /// range for them would dim every white page.
     pub fn convert_row(&self, row: &[u8], out: &mut Vec<u8>) {
-        for px in row.chunks_exact(8) {
+        for px in row.as_chunks::<8>().0 {
             let channel = |i: usize| {
                 let v = half(u16::from_le_bytes([px[i], px[i + 1]])) * self.scale;
                 // A NaN reads as black and an infinity as the largest float,

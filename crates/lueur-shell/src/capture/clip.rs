@@ -325,8 +325,8 @@ mod tests {
     #[test]
     fn nothing_leaves_the_pass_above_the_white() {
         let out = gpu_pass(&PIXELS, WHITE);
-        for px in out.chunks_exact(8) {
-            for c in px[..6].chunks_exact(2) {
+        for px in out.as_chunks::<8>().0 {
+            for c in px[..6].as_chunks::<2>().0 {
                 let bits = u16::from_le_bytes([c[0], c[1]]);
                 // Below or at 1.0 (0x3c00), and not negative.
                 assert!(bits <= 0x3c00, "{bits:#06x}");
