@@ -806,6 +806,8 @@ mod tests {
                     set: None,
                 })
                 .collect(),
+            ask: false,
+            known: Vec::new(),
         }
     }
 

@@ -916,6 +916,8 @@ mod tests {
             id: "a".into(),
             host: "Salon".into(),
             claims: Vec::new(),
+            ask: false,
+            known: Vec::new(),
         };
         assert!(Packet::decode(&a.encode()).is_none());
     }

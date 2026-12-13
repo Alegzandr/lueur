@@ -328,6 +328,20 @@ would show both streams at once. Two things keep them apart.
   state is recorded and the window reads it again. It sends nothing to the
   bulb. A version from before `set` reads such a claim as an effect's and
   only waits.
+- **Lights Lueur sets by itself** (`Leases::tell`, `Asker::App`). A light
+  put back after an effect, the natural light and repainted walls claim a
+  bulb nobody holds at round 0, with a `set`, so the others record it the
+  same way; the sleep timer's fade (`Asker::Fade`) says nothing, since
+  nobody chose its steps.
+- **Catching up** (`Announce::ask`, `known`). Each instance remembers what
+  every bulb was last set to by hand, here or elsewhere, and when by its own
+  clock. One that starts or wakes broadcasts `"ask":true` twice, a second
+  apart; whoever hears it answers once with up to 32 of those
+  (`"known":[{"device":…,"set":…,"at":…}]`, the latest first, cut to fit a
+  datagram). The asker records each one later than what it knows, without
+  stopping an effect or touching a light set by hand meanwhile. An entry
+  dated more than 5 min ahead of the hearer's clock is dropped as forged.
+  Older versions ignore both fields.
 - Announcements are not authenticated: a forged one can make a light wait
   or stop its effect, and change the state recorded for it, never drive a
   bulb; the user's next change wins.

@@ -13,7 +13,15 @@
 //!
 //! A bulb set by hand is claimed with what it was set to (a [`Set`]), so
 //! the other computers do more than let go: they show the same state, and
-//! the effect they played on it stops there ([`Leases::heard_sets`]).
+//! the effect they played on it stops there ([`Leases::heard_sets`]). What
+//! Lueur sets by itself on a bulb nobody holds is told the same way
+//! ([`Leases::tell`]), without taking it from anyone.
+//!
+//! Each instance also remembers what every bulb was last set to by hand,
+//! and when. One that starts or wakes asks ([`Announce::ask`]), the others
+//! answer with what they remember ([`Known`]), and it records whatever is
+//! later than what it knows: a room changed while it was away shows as it
+//! is.
 //!
 //! Who holds a bulb is decided the same way on every computer, from what
 //! the claims say: the highest `round` wins, then the oldest `since`, then
@@ -68,6 +76,17 @@ const MAX_HOST: usize = 48;
 /// house gets near it; a claim above it is forged, sent to sit where no
 /// other computer's next round could ever outrank it.
 const MAX_ROUND: u32 = 1 << 20;
+/// The most bulbs an answer to an `ask` tells of, and the most this
+/// instance remembers ([`MAX_REMEMBERED`]).
+const MAX_KNOWN: usize = 32;
+const MAX_REMEMBERED: usize = 256;
+/// How many times an instance that starts or wakes asks, a heartbeat
+/// apart: a datagram may be lost.
+const ASKS: u8 = 2;
+/// How far ahead of this computer's clock a [`Known`] may be dated. One
+/// dated later is forged, sent to stand over every change the user makes;
+/// clocks on a home network agree far better than this.
+const MAX_SKEW_MS: u64 = 5 * 60 * 1000;
 
 /// One bulb an instance drives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +127,26 @@ pub struct Announce {
     pub host: String,
     #[serde(default)]
     pub claims: Vec<Claim>,
+    /// The instance just started or woke, and asks the others what they
+    /// know of the bulbs ([`Known`]). A version from before this field
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+    /// What this instance knows each bulb was last set to by hand, sent in
+    /// answer to an `ask`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known: Vec<Known>,
+}
+
+/// What a bulb was last set to by hand, on any computer, and when: the
+/// answer to an instance that asks ([`Announce::ask`]). The latest wins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub device: String,
+    pub set: Set,
+    /// When it was set, in milliseconds since 1970, by the clock of the
+    /// computer that heard or made it.
+    pub at: u64,
 }
 
 impl Announce {
@@ -124,19 +163,25 @@ impl Announce {
         }
         let mut a: Announce = serde_json::from_slice(bytes).ok()?;
         let fits = |s: &str, max: usize| !s.is_empty() && s.len() <= max;
-        if a.lueur != PROTOCOL || !fits(&a.id, 64) || a.claims.len() > MAX_CLAIMS {
+        if a.lueur != PROTOCOL
+            || !fits(&a.id, 64)
+            || a.claims.len() > MAX_CLAIMS
+            || a.known.len() > MAX_KNOWN
+        {
             return None;
         }
         if !a
             .claims
             .iter()
             .all(|c| fits(&c.device, 128) && c.round <= MAX_ROUND)
+            || !a.known.iter().all(|k| fits(&k.device, 128))
         {
             return None;
         }
         a.host = clean_host(&a.host);
         // Only what a bulb accepts is ever recorded from the network.
-        for set in a.claims.iter_mut().filter_map(|c| c.set.as_mut()) {
+        let claimed = a.claims.iter_mut().filter_map(|c| c.set.as_mut());
+        for set in claimed.chain(a.known.iter_mut().map(|k| &mut k.set)) {
             set.state = set.state.clamped();
         }
         Some(a)
@@ -212,6 +257,17 @@ struct Peer {
     heard: Instant,
 }
 
+/// What another computer set a bulb to by hand, as heard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub device: String,
+    pub set: Set,
+    /// The computer that set it holds the bulb for it now, so the effect
+    /// playing on it here stops. `false` for what an instance answered to
+    /// an `ask`: the user set it some time ago, and only the record follows.
+    pub live: bool,
+}
+
 /// One of our own claims.
 struct Mine {
     claim: Claim,
@@ -235,7 +291,17 @@ struct Table {
     followed: HashMap<String, (String, Claim)>,
     /// What other computers set by hand since [`Leases::heard_sets`] was
     /// last asked.
-    sets: Vec<(String, Set)>,
+    sets: Vec<Heard>,
+    /// What each bulb was last set to by hand, here or on another
+    /// computer, and when by this computer's clock: told to an instance
+    /// that asks.
+    known: HashMap<String, (Set, u64)>,
+    /// Asks still to send, and when the last went out.
+    asks_left: u8,
+    last_ask: Option<Instant>,
+    /// Another instance asked: what we know goes out with the next
+    /// announcement.
+    answer: bool,
     /// No claim is made before this: the instance is still listening.
     quiet_until: Instant,
     last_tick: Instant,
@@ -256,6 +322,10 @@ impl Table {
             forced: HashSet::new(),
             followed: HashMap::new(),
             sets: Vec::new(),
+            known: HashMap::new(),
+            asks_left: ASKS,
+            last_ask: None,
+            answer: false,
             quiet_until: now + listen,
             last_tick: now,
             last_sent: None,
@@ -386,11 +456,73 @@ impl Table {
             );
             self.dirty = true;
         }
-        if set.is_none() {
-            self.forced.insert(device.to_string());
-        } else {
-            self.forced.remove(device);
+        match set {
+            None => {
+                self.forced.insert(device.to_string());
+            }
+            Some(set) => {
+                self.forced.remove(device);
+                self.remember(device, set, clock);
+            }
         }
+    }
+
+    /// Lueur set `device` to `set` by itself (a light put back after an
+    /// effect, the natural light): claim it with what it shows, so the
+    /// other computers show the same, but only while nobody else holds it
+    /// and the instance is done listening. `true` when it is claimed.
+    fn tell(&mut self, device: &str, set: Set, now: Instant, clock: u64) -> bool {
+        if self.held(device, now).is_some() || now < self.quiet_until {
+            return false;
+        }
+        match self.mine.get_mut(device) {
+            Some(m) => {
+                m.touched = now;
+                m.released = None;
+                if m.claim.set != Some(set) {
+                    m.claim.set = Some(set);
+                    self.dirty = true;
+                }
+            }
+            None => {
+                let claim = Claim {
+                    device: device.to_string(),
+                    round: 0,
+                    since: clock,
+                    set: Some(set),
+                };
+                let mine = Mine {
+                    claim,
+                    touched: now,
+                    released: None,
+                };
+                self.mine.insert(device.to_string(), mine);
+                self.dirty = true;
+            }
+        }
+        self.remember(device, set, clock);
+        true
+    }
+
+    /// Note that `device` was set to `set` at `at`, unless something later
+    /// is known of it already. `true` when it was noted.
+    fn remember(&mut self, device: &str, set: Set, at: u64) -> bool {
+        if self.known.get(device).is_some_and(|(_, then)| *then > at) {
+            return false;
+        }
+        if !self.known.contains_key(device) && self.known.len() >= MAX_REMEMBERED {
+            // Room is made by forgetting the bulb set longest ago.
+            let oldest = self
+                .known
+                .iter()
+                .min_by_key(|(_, (_, then))| *then)
+                .map(|(d, _)| d.clone());
+            if let Some(oldest) = oldest {
+                self.known.remove(&oldest);
+            }
+        }
+        self.known.insert(device.to_string(), (set, at));
+        true
     }
 
     fn release(&mut self, device: &str, now: Instant) {
@@ -425,7 +557,7 @@ impl Table {
 
     /// Note what `devices` were set to by hand on the computer that holds
     /// them, once for each change.
-    fn follow(&mut self, devices: Vec<String>, now: Instant) {
+    fn follow(&mut self, devices: Vec<String>, now: Instant, clock: u64) {
         for device in devices {
             let Some((id, _, claim)) = self.held(&device, now) else {
                 continue;
@@ -436,15 +568,40 @@ impl Table {
             let seen = (id.to_string(), claim.clone());
             if self.followed.get(&device) != Some(&seen) {
                 self.followed.insert(device.clone(), seen);
-                self.sets.push((device, set));
+                self.remember(&device, set, clock);
+                self.sets.push(Heard {
+                    device,
+                    set,
+                    live: true,
+                });
             }
         }
     }
 
-    fn hear(&mut self, a: Announce, now: Instant) {
+    /// Take in what another instance answered to an `ask`: each bulb set
+    /// later than anything known of it here is followed, as a record only.
+    fn learn(&mut self, known: Vec<Known>, clock: u64) {
+        let latest = clock.saturating_add(MAX_SKEW_MS);
+        for k in known.into_iter().filter(|k| k.at <= latest) {
+            let newer = self.known.get(&k.device).is_none_or(|(_, at)| k.at > *at);
+            if newer && self.remember(&k.device, k.set, k.at) {
+                self.sets.push(Heard {
+                    device: k.device,
+                    set: k.set,
+                    live: false,
+                });
+            }
+        }
+    }
+
+    fn hear(&mut self, mut a: Announce, now: Instant, clock: u64) {
         if a.id == self.me {
             return;
         }
+        if a.ask {
+            self.answer = true;
+        }
+        let known = std::mem::take(&mut a.known);
         // A full table makes room only by forgetting who fell silent: a flood
         // of new names must not push out a computer still driving a bulb,
         // which would then share it with us.
@@ -480,7 +637,8 @@ impl Table {
                 heard: now,
             },
         );
-        self.follow(set, now);
+        self.follow(set, now, clock);
+        self.learn(known, clock);
     }
 
     /// Forget who fell silent, and our claims nobody drives any more.
@@ -491,6 +649,9 @@ impl Table {
             self.forced.clear();
             self.quiet_until = now + LISTEN;
             self.dirty = true;
+            // What changed meanwhile is the others' to tell.
+            self.asks_left = ASKS;
+            self.last_ask = None;
         }
         self.last_tick = now;
         let before = self.peers.len();
@@ -518,9 +679,17 @@ impl Table {
     }
 
     /// What to broadcast now, if anything: our claims when they changed,
-    /// and every [`HEARTBEAT`] while there are any.
+    /// and every [`HEARTBEAT`] while there are any; an ask after starting
+    /// or waking; what we know, once someone asked.
     fn outgoing(&mut self, now: Instant) -> Option<Announce> {
+        let ask = self.asks_left > 0
+            && self
+                .last_ask
+                .is_none_or(|t| now.saturating_duration_since(t) >= HEARTBEAT);
+        let answer = std::mem::take(&mut self.answer) && !self.known.is_empty();
         let due = self.dirty
+            || ask
+            || answer
             || (!self.mine.is_empty()
                 && self
                     .last_sent
@@ -530,14 +699,39 @@ impl Table {
         }
         self.dirty = false;
         self.last_sent = Some(now);
+        if ask {
+            self.asks_left -= 1;
+            self.last_ask = Some(now);
+        }
         let mut claims: Vec<Claim> = self.mine.values().map(|m| m.claim.clone()).collect();
         claims.sort_by(|a, b| a.device.cmp(&b.device));
-        Some(Announce {
+        let mut known: Vec<Known> = if answer {
+            self.known
+                .iter()
+                .map(|(device, (set, at))| Known {
+                    device: device.clone(),
+                    set: *set,
+                    at: *at,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // The latest first: they are the ones kept when room runs out.
+        known.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.device.cmp(&b.device)));
+        known.truncate(MAX_KNOWN);
+        let mut a = Announce {
             lueur: PROTOCOL,
             id: self.me.clone(),
             host: self.host.clone(),
             claims,
-        })
+            ask,
+            known,
+        };
+        while !a.known.is_empty() && a.encode().len() > MAX_DATAGRAM {
+            a.known.pop();
+        }
+        Some(a)
     }
 }
 
@@ -599,6 +793,14 @@ impl Leases {
         t.take(device, Some(set), now, clock());
     }
 
+    /// Lueur set `device` to `set` by itself: tell the other computers
+    /// what it shows now, while nobody else holds it. `true` when the bulb
+    /// is claimed for it; the claim stands while a [`Gate`] keeps it
+    /// ([`Gate::holds`]), or for [`IDLE`].
+    pub fn tell(&self, device: &str, set: Set) -> bool {
+        self.lock().tell(device, set, Instant::now(), clock())
+    }
+
     /// The name of the computer that holds `device`, when it is not this
     /// one.
     pub fn holder(&self, device: &str) -> Option<String> {
@@ -621,13 +823,13 @@ impl Leases {
 
     /// The bulbs other computers set by hand since last asked, each with
     /// what it was set to, in the order heard.
-    pub fn heard_sets(&self) -> Vec<(String, Set)> {
+    pub fn heard_sets(&self) -> Vec<Heard> {
         std::mem::take(&mut self.lock().sets)
     }
 
     /// Take in what another instance says.
     pub fn hear(&self, a: Announce) {
-        self.lock().hear(a, Instant::now());
+        self.lock().hear(a, Instant::now(), clock());
     }
 
     /// Forget who fell silent, and the claims nothing drives; called a few
@@ -707,9 +909,20 @@ mod tests {
         Duration::from_millis(n)
     }
 
-    /// A table that has listened already.
+    /// A table that has listened already, and asked.
     fn table(me: &str, t0: Instant) -> Table {
-        Table::new(me.into(), format!("PC-{me}"), Duration::ZERO, t0)
+        let mut t = Table::new(me.into(), format!("PC-{me}"), Duration::ZERO, t0);
+        t.asks_left = 0;
+        t
+    }
+
+    /// What another computer holds `LAMP` for, set by hand.
+    fn live(set: Set) -> Heard {
+        Heard {
+            device: LAMP.into(),
+            set,
+            live: true,
+        }
     }
 
     /// Tick `t` from `from` to `to`, a tenth of a second apart, as the
@@ -726,7 +939,7 @@ mod tests {
     fn relay(from: &mut Table, to: &mut Table, now: Instant) {
         if let Some(a) = from.outgoing(now) {
             let a = Announce::decode(&a.encode()).expect("round trip");
-            to.hear(a, now);
+            to.hear(a, now, clock());
         }
     }
 
@@ -742,6 +955,8 @@ mod tests {
                 since: 17,
                 set: None,
             }],
+            ask: false,
+            known: Vec::new(),
         };
         let back = Announce::decode(&a.encode()).unwrap();
         assert_eq!(back.host, "Salon");
@@ -857,6 +1072,8 @@ mod tests {
                     ..white(40)
                 }),
             }],
+            ask: false,
+            known: Vec::new(),
         };
         let back = Announce::decode(&a.encode()).unwrap();
         assert_eq!(back.claims, a.claims);
@@ -887,7 +1104,7 @@ mod tests {
         assert!(!a.drive(LAMP, t0, 2001), "a's effect lets go");
         assert_eq!(a.holder(LAMP, t0).as_deref(), Some("PC-b"));
         assert_eq!(a.player(LAMP, t0), None, "b plays nothing on it");
-        assert_eq!(std::mem::take(&mut a.sets), vec![(LAMP.into(), white(40))]);
+        assert_eq!(std::mem::take(&mut a.sets), vec![live(white(40))]);
     }
 
     #[test]
@@ -907,7 +1124,7 @@ mod tests {
         relay(&mut b, &mut a, t0 + ms(1100));
         assert_eq!(
             std::mem::take(&mut a.sets),
-            vec![(LAMP.into(), white(40)), (LAMP.into(), white(60))]
+            vec![live(white(40)), live(white(60))]
         );
         // Once the claim is gone, nothing is kept of it.
         b.release(LAMP, t0 + ms(1200));
@@ -930,7 +1147,7 @@ mod tests {
         relay(&mut b, &mut a, t0 + ms(500));
         assert!(!a.keep(LAMP, t0 + ms(500)), "a's hold on it ends");
         assert!(b.keep(LAMP, t0 + ms(500)));
-        assert_eq!(a.sets, vec![(LAMP.into(), white(80))]);
+        assert_eq!(a.sets, vec![live(white(80))]);
         // a's stale word, heard late, changes nothing for b.
         relay(&mut a, &mut b, t0 + ms(500));
         assert!(b.sets.is_empty());
@@ -1079,7 +1296,7 @@ mod tests {
         let mut a = table("a", t0);
         a.drive(LAMP, t0, 0);
         let echo = a.outgoing(t0).unwrap();
-        a.hear(echo, t0);
+        a.hear(echo, t0, clock());
         assert!(a.peers.is_empty());
         assert!(a.drive(LAMP, t0, 1));
     }
@@ -1095,8 +1312,11 @@ mod tests {
                     id: format!("p{i}"),
                     host: String::new(),
                     claims: Vec::new(),
+                    ask: false,
+                    known: Vec::new(),
                 },
                 t0 + ms(i as u64),
+                clock(),
             );
         }
         assert_eq!(a.peers.len(), MAX_PEERS);
@@ -1111,11 +1331,110 @@ mod tests {
                 id: "late".into(),
                 host: String::new(),
                 claims: Vec::new(),
+                ask: false,
+                known: Vec::new(),
             },
             later,
+            clock(),
         );
         assert_eq!(a.peers.len(), 1);
         assert!(a.peers.contains_key("late"));
+    }
+
+    #[test]
+    fn a_computer_that_starts_asks_and_learns_what_was_set_meanwhile() {
+        let t0 = Instant::now();
+        let mut a = table("a", t0);
+        a.take(LAMP, Some(white(40)), t0, 1000);
+        // Long after a let go of the lamp, b starts.
+        a.release(LAMP, t0);
+        let later = t0 + GRACE + ms(200);
+        run(&mut a, t0, later);
+        let _ = a.outgoing(later);
+        let mut b = Table::new("b".into(), "PC-b".into(), Duration::ZERO, later);
+        let ask = b.outgoing(later).expect("b asks as it starts");
+        assert!(ask.ask && ask.claims.is_empty());
+        a.hear(Announce::decode(&ask.encode()).unwrap(), later, 5000);
+        let answer = a.outgoing(later).expect("a answers");
+        assert_eq!(answer.known.len(), 1);
+        b.hear(Announce::decode(&answer.encode()).unwrap(), later, 5000);
+        assert_eq!(
+            b.sets,
+            vec![Heard {
+                device: LAMP.into(),
+                set: white(40),
+                live: false,
+            }]
+        );
+        // Asked once more a heartbeat later, in case the first was lost;
+        // the same answer again changes nothing.
+        assert!(b.outgoing(later + ms(500)).is_none());
+        assert!(b.outgoing(later + HEARTBEAT).expect("asks again").ask);
+        b.sets.clear();
+        b.hear(Announce::decode(&answer.encode()).unwrap(), later, 5000);
+        assert!(b.sets.is_empty());
+        assert!(b.outgoing(later + HEARTBEAT * 3).is_none(), "done asking");
+        // Nobody asks: a says nothing more.
+        assert!(a.outgoing(later + ms(10)).is_none());
+    }
+
+    #[test]
+    fn what_was_set_later_wins_and_a_date_from_the_future_is_dropped() {
+        let t0 = Instant::now();
+        let mut b = table("b", t0);
+        b.take(LAMP, Some(white(70)), t0, 2000);
+        let answer = |set, at| Announce {
+            lueur: PROTOCOL,
+            id: "a".into(),
+            host: "PC-a".into(),
+            claims: Vec::new(),
+            ask: false,
+            known: vec![Known {
+                device: LAMP.into(),
+                set,
+                at,
+            }],
+        };
+        b.hear(answer(white(10), 1500), t0, 2000);
+        assert!(b.sets.is_empty(), "older than what b set itself");
+        b.hear(answer(white(10), 2000 + MAX_SKEW_MS + 1), t0, 2000);
+        assert!(b.sets.is_empty(), "forged");
+        assert_eq!(b.known[LAMP], (white(70), 2000));
+        b.hear(answer(white(20), 2500), t0, 2600);
+        assert_eq!(b.sets.len(), 1);
+        assert_eq!(b.known[LAMP], (white(20), 2500));
+    }
+
+    #[test]
+    fn what_lueur_sets_by_itself_is_told_without_taking_the_bulb() {
+        let t0 = Instant::now();
+        let (mut a, mut b) = (table("a", t0), table("b", t0));
+        // An effect put back: a tells what the lamp shows.
+        assert!(a.tell(LAMP, white(55), t0, 1000));
+        relay(&mut a, &mut b, t0);
+        assert_eq!(b.sets, vec![live(white(55))]);
+        // b, held off, cannot tell over it.
+        assert!(!b.tell(LAMP, white(90), t0, 1001));
+        assert!(b.outgoing(t0).is_none());
+        // Nor can an instance still listening.
+        let mut c = Table::new("c".into(), "PC-c".into(), LISTEN, t0);
+        assert!(!c.tell("other", white(30), t0, 1000));
+    }
+
+    #[test]
+    fn an_answer_fits_in_one_datagram() {
+        let t0 = Instant::now();
+        let mut a = table("a", t0);
+        for i in 0..MAX_REMEMBERED + 10 {
+            let device = format!("{}{i}", "x".repeat(100));
+            a.remember(&device, white(50), i as u64);
+        }
+        assert_eq!(a.known.len(), MAX_REMEMBERED);
+        a.answer = true;
+        let out = a.outgoing(t0).expect("an answer");
+        assert!(!out.known.is_empty() && out.known.len() <= MAX_KNOWN);
+        assert!(out.encode().len() <= MAX_DATAGRAM);
+        assert!(Announce::decode(&out.encode()).is_some());
     }
 
     #[test]

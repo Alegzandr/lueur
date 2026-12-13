@@ -296,7 +296,10 @@ others in coarser steps.
   the other, and waits there, picking up again as soon as you let go, or
   when *Take over* is pressed there. Set a light by hand (its brightness, a
   colour, a mood, on or off) and the other computer stops its effect on
-  that light and shows what you set, as you set it. Nothing Lueur starts by
+  that light and shows what you set, as you set it. What Lueur sets by
+  itself, like a light going back to its colour after an effect, shows on
+  every computer too, and a computer that was off or asleep catches up on
+  what changed as it starts or wakes. Nothing Lueur starts by
   itself, like following a fullscreen game or the natural light, ever takes
   a bulb from another computer, and the sleep timer only puts out the
   lights it drives. A Yeelight that another app streams to is left alone
@@ -409,11 +412,12 @@ check to GitHub over HTTPS, and Tuya's sign-in while you import Smart Life
 bulbs. That sign-in identifies itself with the app id Home Assistant uses
 with Tuya, as Lueur has none of its own yet.
 
-While it plays an effect, and for a few seconds after you set a light by
-hand, Lueur also broadcasts to your local network, about once a second,
+While it plays an effect, and for a few seconds after a light is set,
+Lueur also broadcasts to your local network, about once a second,
 which bulbs it drives, what you set them to and the computer's name, so
 other computers running Lueur leave them alone and show the same (UDP port
-47474). Nothing secret goes out, and nothing Lueur hears is sent on to a
+47474). As it starts or wakes, it asks them what the lights were last set
+to, and they answer the same way. Nothing secret goes out, and nothing Lueur hears is sent on to a
 bulb: a forged message can at most make a light wait or stop its effect,
 and change what the window says the light was set to, which your next
 change or *Take over* overrides.

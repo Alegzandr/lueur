@@ -467,6 +467,7 @@ impl Lueur {
                 } else {
                     this.config.states = config.states;
                     this.config.natural = config.natural;
+                    this.config.natural_scale = config.natural_scale;
                     this.config.modes = config.modes;
                     this.config.pairings = config.pairings;
                 }

@@ -8,9 +8,14 @@
 //! changes the window is told, so it shows who drives which light.
 //!
 //! A bulb the user sets by hand is claimed the same way, with what it was
-//! set to, for a few seconds. A second thread follows what the others set:
-//! the effect playing here on that light stops there, and the state is
-//! recorded, so every computer shows the room alike (`lights::follow_set`).
+//! set to, for a few seconds, and so is one Lueur sets by itself while
+//! nobody else holds it (a light put back after an effect, the natural
+//! light). A second thread follows what the others set: the effect playing
+//! here on that light stops there, and the state is recorded, so every
+//! computer shows the room alike (`lights::follow_set`). An instance that
+//! starts or wakes asks the others what each bulb was last set to, and
+//! records what is newer than what it knows, so it does not show a room
+//! that changed while it was away.
 //!
 //! The same thread carries the messages of the Share page (`share.rs`), on
 //! the same port: a computer saying it is visible, the bulbs offered to it,
@@ -27,7 +32,7 @@ use crate::share::{self, Target};
 use crate::state::AppState;
 use crate::{Event, Shell};
 use lueur_core::device::common::{broadcast_targets, is_lan};
-use lueur_core::device::lease::{self, Announce, Set};
+use lueur_core::device::lease::{self, Announce, Heard};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::Arc;
@@ -66,15 +71,15 @@ pub fn spawn(shell: &Arc<Shell>) {
 }
 
 /// Follow what the other computers set by hand, as it is heard.
-fn follow(shell: &Shell, heard: &Receiver<(String, Set)>) {
+fn follow(shell: &Shell, heard: &Receiver<Heard>) {
     let mut unsaved = false;
     loop {
         match heard.recv_timeout(SAVE_AFTER) {
-            Ok((device, set)) => {
-                let mut changed = lights::follow_set(shell, &device, set);
+            Ok(h) => {
+                let mut changed = lights::follow_set(shell, &h);
                 // Everything heard meanwhile, before the window is told once.
-                while let Ok((device, set)) = heard.try_recv() {
-                    changed |= lights::follow_set(shell, &device, set);
+                while let Ok(h) = heard.try_recv() {
+                    changed |= lights::follow_set(shell, &h);
                 }
                 if changed {
                     unsaved = true;
@@ -119,7 +124,7 @@ fn send_to(socket: &UdpSocket, to: SocketAddrV4, bytes: &[u8]) {
     }
 }
 
-fn run(shell: &Shell, sets: &Sender<(String, Set)>) {
+fn run(shell: &Shell, sets: &Sender<Heard>) {
     let leases = Arc::clone(&shell.leases);
     let shares = &shell.share;
     let socket = match bind() {

@@ -10,7 +10,7 @@ use crate::runner::{self, Mode};
 use crate::state::AppState;
 use lueur_core::color::Rgb;
 use lueur_core::config::{AppConfig, DeviceBinding};
-use lueur_core::device::lease::Set;
+use lueur_core::device::lease::{Heard, Set};
 use lueur_core::device::{Endpoint, common};
 use lueur_core::scene::{self, LightState};
 use std::collections::BTreeMap;
@@ -37,9 +37,13 @@ enum Asker {
     /// others, which show the same.
     User,
     /// Lueur by itself (a light put back after an effect, the natural
-    /// light, the sleep timer's fade). A bulb another computer holds is
-    /// left alone, and nothing is said.
+    /// light, the walls repainted). A bulb another computer holds is left
+    /// alone; one nobody holds is claimed with what it shows, so the
+    /// others show the same.
     App,
+    /// A step of a fade (the sleep timer's): as `App`, but nothing is said,
+    /// since nobody chose the states it passes through.
+    Fade,
 }
 
 /// The bulb at `ip` did not answer. Its address is the subject until
@@ -615,6 +619,20 @@ fn announce(state: &AppState, binding: &DeviceBinding, wish: LightState) -> bool
     taken
 }
 
+/// Tell the other computers what Lueur set the bulb of `binding` to by
+/// itself, `wish`, while nobody else holds it. `true` when the bulb is
+/// claimed for it.
+fn tell(state: &AppState, binding: &DeviceBinding, wish: LightState) -> bool {
+    let natural = state
+        .lock_config()
+        .is_ok_and(|cfg| cfg.natural.contains(&binding.light_id));
+    let set = Set {
+        state: wish,
+        natural,
+    };
+    state.leases.tell(&binding.device_id, set)
+}
+
 /// How long the effect of another computer may go on streaming to a bulb
 /// taken from it: until this computer's claim goes out (`peers::POLL`), is
 /// heard, and the effect's next frame is stopped by it, with room to spare.
@@ -659,6 +677,7 @@ fn apply_one(
     let ep = binding.endpoint();
     let gate = state.leases.gate(&binding.device_id);
     let mut taken = false;
+    let mut claimed = asker == Asker::User;
     match asker {
         Asker::User => {
             // Let go first: a light held by hand ends its claim as it is
@@ -668,13 +687,20 @@ fn apply_one(
             }
             taken = announce(state, binding, wish);
         }
-        Asker::App if !gate.is_free() => return Ok(()),
-        Asker::App => {}
+        Asker::App | Asker::Fade if !gate.is_free() => return Ok(()),
+        Asker::App => {
+            if !wish.on {
+                state.manual.release(&binding.light_id);
+            }
+            claimed = tell(state, binding, wish);
+        }
+        Asker::Fade => {}
     }
     if wish.on {
-        let pass = match asker {
-            Asker::User => Pass::Claimed(gate),
-            Asker::App => Pass::Unclaimed(gate),
+        let pass = if claimed {
+            Pass::Claimed(gate)
+        } else {
+            Pass::Unclaimed(gate)
         };
         state
             .manual
@@ -719,7 +745,7 @@ pub fn show_lights(state: &AppState, wishes: &[(String, LightState)]) {
         for (id, wish) in wishes {
             if let Ok(binding) = manual_binding(state, id) {
                 let wish = wish.clamped();
-                scope.spawn(move || apply_one(state, &binding, wish, wall, Asker::App));
+                scope.spawn(move || apply_one(state, &binding, wish, wall, Asker::Fade));
             }
         }
     });
@@ -1044,31 +1070,46 @@ pub fn rewall(state: &AppState) {
     put_back(state, &ids, false);
 }
 
-/// Another computer's user set the bulb `device_id` by hand: it is theirs
-/// now. The effect playing on its light here stops on that light, the light
-/// is no longer held by hand, and what it was set to is recorded, so this
-/// computer shows the same as the other. Nothing is sent to the bulb: the
-/// other computer did that. `false` when no light here has that bulb.
+/// Another computer set the bulb of `heard` (its user by hand, or Lueur
+/// there by itself): what it was set to is recorded, so this computer shows
+/// the same as the other. Nothing is sent to the bulb: the other computer
+/// did that. `false` when nothing changed here, or no light has that bulb.
+///
+/// When the other computer holds the bulb for it now (`live`), it is theirs:
+/// the effect playing on its light here stops on that light, and the light
+/// is no longer held by hand. What an instance answered as this one started
+/// was set a while ago, so only the record follows it, and not on a light
+/// the user is setting here.
 ///
 /// The record waits for the caller to persist it: a slider dragged on the
 /// other computer is heard several times a second.
-pub fn follow_set(state: &AppState, device_id: &str, set: Set) -> bool {
+pub fn follow_set(state: &AppState, heard: &Heard) -> bool {
     let light_id = state.lock_config().ok().and_then(|cfg| {
-        let binding = cfg.bindings.iter().find(|b| b.device_id == device_id)?;
+        let binding = cfg.bindings.iter().find(|b| b.device_id == heard.device)?;
         Some(binding.light_id.clone())
     });
     let Some(light_id) = light_id else {
         return false;
     };
-    if state.effects.mode_of(&light_id).is_some()
-        && let Err(e) = move_lights(state, std::slice::from_ref(&light_id), None, false)
-    {
-        log::warn!("cannot stop the effect on a light another computer set: {e}");
+    let set = heard.set;
+    if heard.live {
+        if state.effects.mode_of(&light_id).is_some()
+            && let Err(e) = move_lights(state, std::slice::from_ref(&light_id), None, false)
+        {
+            log::warn!("cannot stop the effect on a light another computer set: {e}");
+        }
+        state.manual.release(&light_id);
+    } else if state.manual.holds(&light_id) {
+        return false;
     }
-    state.manual.release(&light_id);
     let Ok(mut cfg) = state.lock_config() else {
         return false;
     };
+    let before = (
+        cfg.states.get(&light_id).copied(),
+        cfg.natural.contains(&light_id),
+        cfg.natural_scale.get(&light_id).copied(),
+    );
     let wish = set.state.clamped();
     if set.natural {
         cfg.natural.insert(light_id.clone());
@@ -1085,8 +1126,13 @@ pub fn follow_set(state: &AppState, device_id: &str, set: Set) -> bool {
         cfg.natural.remove(&light_id);
         cfg.natural_scale.remove(&light_id);
     }
-    cfg.states.insert(light_id, wish);
-    true
+    cfg.states.insert(light_id.clone(), wish);
+    let after = (
+        Some(wish),
+        cfg.natural.contains(&light_id),
+        cfg.natural_scale.get(&light_id).copied(),
+    );
+    heard.live || before != after
 }
 
 /// Ask each light at rest whether its bulb is on, and record what it says
