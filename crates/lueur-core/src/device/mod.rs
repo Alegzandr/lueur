@@ -733,12 +733,50 @@ pub fn discover(timeout: Duration, pairings: &Pairings) -> io::Result<Vec<Discov
     // One entry per device, even if two searches heard it.
     found.sort_by(|a, b| a.id.cmp(&b.id));
     found.dedup_by(|a, b| a.id == b.id);
+    found.retain(on_lan);
     Ok(found)
+}
+
+/// Whether a device was heard at an address Lueur would ever send to. A
+/// reply names whatever address it likes (a Govee scan reply carries one,
+/// a Yeelight's a URL, an mDNS answer its own record): one outside the LAN
+/// is never listed, so the user is not offered a bulb that every command
+/// would then refuse.
+fn on_lan(d: &DiscoveredDevice) -> bool {
+    d.ip.parse().is_ok_and(common::is_lan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_devices_heard_on_the_lan_are_listed() {
+        let at = |ip: &str| DiscoveredDevice {
+            id: "wiz:a8bb50000000".into(),
+            ip: ip.into(),
+            port: 38899,
+            model: String::new(),
+            name: String::new(),
+            support: Vec::new(),
+            fw_ver: None,
+            kind: DeviceKind::Wiz,
+            paired: true,
+            faster: false,
+        };
+        assert!(on_lan(&at("192.168.1.20")));
+        assert!(on_lan(&at("169.254.3.4")));
+        for ip in [
+            "8.8.8.8",
+            "127.0.0.1",
+            "224.0.0.251",
+            "bulb.example",
+            "::1",
+            "",
+        ] {
+            assert!(!on_lan(&at(ip)), "{ip}");
+        }
+    }
 
     #[test]
     fn a_binding_without_kind_is_a_yeelight() {

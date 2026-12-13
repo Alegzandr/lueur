@@ -405,15 +405,21 @@ pub fn ipv4(ip: &str) -> io::Result<Ipv4Addr> {
     Ok(addr)
 }
 
+/// The most devices of one family a search keeps. A home has far fewer; a
+/// flood of forged replies, each with a new id, stops here rather than
+/// filling memory for as long as the search listens.
+pub const MAX_FOUND: usize = 256;
+
 /// Record a discovery reply for device `id`. The first reply stands, except
 /// that one sent from the address it names replaces one that was not: a host
 /// claiming another's id cannot move it. (A reply relayed across networks
 /// comes from the relay, so such a reply is still taken when it is all
-/// there is.)
+/// there is.) A new id is dropped once [`MAX_FOUND`] are kept.
 pub fn keep<T>(found: &mut HashMap<String, (T, bool)>, id: String, device: T, own: bool) {
     match found.get(&id) {
         Some((_, true)) => {}
         Some((_, false)) if !own => {}
+        None if found.len() >= MAX_FOUND => {}
         _ => {
             found.insert(id, (device, own));
         }
@@ -566,6 +572,18 @@ mod tests {
                     .all(|ip| ip.is_private())
             );
         }
+    }
+
+    #[test]
+    fn a_flood_of_new_ids_stops_at_the_cap() {
+        let mut found = HashMap::new();
+        for i in 0..MAX_FOUND + 10 {
+            keep(&mut found, format!("id{i}"), i, true);
+        }
+        assert_eq!(found.len(), MAX_FOUND);
+        // A device already kept can still be heard from its own address.
+        keep(&mut found, "id0".into(), 0, true);
+        assert_eq!(found.len(), MAX_FOUND);
     }
 
     #[test]

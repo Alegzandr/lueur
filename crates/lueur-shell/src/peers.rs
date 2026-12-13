@@ -36,7 +36,7 @@ use lueur_core::device::lease::{self, Announce, Heard};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 /// The port every instance listens and broadcasts on.
@@ -53,13 +53,18 @@ const NOTIFY_GAP: Duration = Duration::from_millis(250);
 /// more was heard for this long: a slider dragged there is heard several
 /// times a second.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
+/// The most changes heard from other computers that wait to be followed.
+/// Following one may wait on the bulbs, and a flood of forged claims, each
+/// a new change, must not pile up in memory meanwhile: past this, what is
+/// heard is dropped, and the next change of that light brings it level.
+const MAX_WAITING: usize = 1024;
 
 /// Talk with the other instances for as long as the app runs.
 pub fn spawn(shell: &Arc<Shell>) {
     // Following a light another computer set may stop an effect here, which
     // waits on the bulbs: on a thread of its own, so the claims keep going
     // out and coming in meanwhile.
-    let (sets, heard) = mpsc::channel();
+    let (sets, heard) = mpsc::sync_channel(MAX_WAITING);
     let follower = Arc::clone(shell);
     let _ = std::thread::Builder::new()
         .name("lueur-peers-follow".into())
@@ -124,7 +129,7 @@ fn send_to(socket: &UdpSocket, to: SocketAddrV4, bytes: &[u8]) {
     }
 }
 
-fn run(shell: &Shell, sets: &Sender<Heard>) {
+fn run(shell: &Shell, sets: &SyncSender<Heard>) {
     let leases = Arc::clone(&shell.leases);
     let shares = &shell.share;
     let socket = match bind() {
@@ -150,7 +155,7 @@ fn run(shell: &Shell, sets: &Sender<Heard>) {
                 if let Some(a) = Announce::decode(bytes) {
                     leases.hear(a);
                     for set in leases.heard_sets() {
-                        let _ = sets.send(set);
+                        let _ = sets.try_send(set);
                     }
                 } else {
                     shares.hear(bytes, from);

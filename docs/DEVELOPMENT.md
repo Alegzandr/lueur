@@ -187,8 +187,11 @@ entertainment area, named *Lueur*, set up over the CLIP v2 API with every
 lamp asking, then HueStream frames over DTLS 1.2 PSK (`device/dtls/`, on
 `ring`, no new crate). The PSK identity is the `hue-application-id` the
 bridge gives in a header of `GET /auth/v1`, which is what an area set up
-over CLIP v2 streams as; the username, the older API's identity, is tried
-next. A bridge that will not stream (another app streams, a lamp it cannot
+over CLIP v2 streams as. The username, the older API's identity, is used
+only by a bridge that answers without an application id: the PSK identity
+crosses the network in the clear, and the username is what drives the
+bridge, so a handshake that fails or an `/auth/v1` that cannot be reached
+leaves the lamps on the REST API rather than sending it. A bridge that will not stream (another app streams, a lamp it cannot
 stream to, a round bridge without HTTPS) leaves its lamps on the REST API,
 and is tried again after half a minute.
 

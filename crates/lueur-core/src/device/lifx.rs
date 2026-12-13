@@ -4,7 +4,9 @@
 //! brightness, kelvin), with a transition time per command, so the bulb does
 //! its own interpolation between frames.
 
-use super::common::{LastSent, REFRESH, Throttle, broadcast_targets, is_lan, rgb_to_hsv, udp_to};
+use super::common::{
+    LastSent, MAX_FOUND, REFRESH, Throttle, broadcast_targets, is_lan, rgb_to_hsv, udp_to,
+};
 use super::wire::Wire;
 use super::{
     DeviceKind, DiscoveredDevice, LightStream, REST_BRIGHT, REST_KELVIN, group_zones, zone_output,
@@ -435,7 +437,12 @@ pub fn discover(timeout: Duration) -> io::Result<Vec<DiscoveredDevice>> {
                             u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]);
                         // Port 0 is no port at all.
                         let port = u16::try_from(port).ok().filter(|&p| p != 0).unwrap_or(PORT);
-                        if let std::collections::hash_map::Entry::Vacant(slot) = found.entry(mac) {
+                        // A flood of forged MACs is neither kept nor
+                        // answered past the cap.
+                        let room = found.len() < MAX_FOUND;
+                        if let std::collections::hash_map::Entry::Vacant(slot) = found.entry(mac)
+                            && room
+                        {
                             let _ = socket.send_to(&frame(GET_LABEL, mac, false, 1, &[]), from);
                             slot.insert(DiscoveredDevice {
                                 id: format!("lifx:{}", mac_hex(mac)),

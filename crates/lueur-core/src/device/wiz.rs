@@ -4,7 +4,7 @@
 //! a colour and a dimming level in one `setPilot`, which suits the per-frame
 //! stream well.
 
-use super::common::{LastSent, Throttle, broadcast_targets, scale_bright, udp_to};
+use super::common::{LastSent, MAX_FOUND, Throttle, broadcast_targets, scale_bright, udp_to};
 use super::wire::Wire;
 use super::{DeviceKind, DiscoveredDevice, LightStream, REST};
 use crate::color::BulbOutput;
@@ -190,7 +190,9 @@ pub fn discover(timeout: Duration) -> io::Result<Vec<DiscoveredDevice>> {
     while Instant::now() < deadline {
         match socket.recv_from(&mut buf) {
             Ok((n, SocketAddr::V4(from))) => {
-                if let Some(d) = parse_reply(&buf[..n], *from.ip()) {
+                if let Some(d) = parse_reply(&buf[..n], *from.ip())
+                    && (found.len() < MAX_FOUND || found.contains_key(&d.id))
+                {
                     found.insert(d.id.clone(), d);
                 }
             }

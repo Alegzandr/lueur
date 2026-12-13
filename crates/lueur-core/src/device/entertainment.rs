@@ -24,7 +24,7 @@ use super::{BulbOutput, zone_output};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::JoinHandle;
@@ -97,13 +97,15 @@ impl Access {
     }
 
     /// The id the bridge knows this pairing by in its newer API, which is
-    /// the identity a stream set up through that API handshakes with.
-    fn application_id(&self) -> io::Result<String> {
+    /// the identity a stream set up through that API handshakes with. `None`
+    /// when the bridge answered without one (an older firmware); an error
+    /// when it could not be asked at all.
+    fn application_id(&self) -> io::Result<Option<String>> {
         let resp = self.call("GET", "/auth/v1", None)?;
-        resp.header("hue-application-id")
+        Ok(resp
+            .header("hue-application-id")
             .filter(|id| resp.ok() && hue::safe(id).is_ok())
-            .map(str::to_string)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no application id"))
+            .map(str::to_string))
     }
 
     fn api(&self, method: &str, path: &str, body: Option<&Value>) -> io::Result<Value> {
@@ -409,15 +411,16 @@ impl Bridge {
             })
             .collect();
         // Asked before streaming starts: it is the identity to handshake with.
-        let app_id = a
-            .application_id()
-            .inspect_err(|e| log::debug!("no Hue application id: {e}"))
-            .ok();
+        // A bridge that could not be asked is not streamed to, rather than
+        // handshaking as the username, which would then cross the network
+        // in the clear (see `identities`).
+        let app_id = a.application_id().inspect_err(|e| {
+            log::debug!("cannot ask the Hue bridge for its application id: {e}")
+        })?;
         a.api("PUT", &path, Some(&json!({"action": "start"})))?;
-        let addr = (a.ip.as_str(), STREAM_PORT)
-            .to_socket_addrs()?
-            .find(SocketAddr::is_ipv4)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address"))?;
+        // Through the same rule as every other connection: a LAN address
+        // only, and never a name to resolve.
+        let addr = SocketAddr::from((super::common::ipv4(&a.ip)?, STREAM_PORT));
         let key = psk(&a.clientkey)?;
         let mut tried = Err(io::Error::other("no identity to stream with"));
         for identity in identities(app_id.as_deref(), &a.username) {
@@ -534,15 +537,18 @@ fn id_of(area: &Value) -> io::Result<String> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad area id"))
 }
 
-/// The identities a stream handshakes with, in order: the application id
-/// the newer API streams as, then the username the older one used, which
-/// some bridges may still take.
+/// The identities a stream handshakes with: the application id the newer
+/// API streams as, or the username the older one used when the bridge has
+/// no application id. A PSK identity crosses the network in the clear, and
+/// the username is the credential that drives the bridge, so it is never
+/// tried after the application id: anyone who could make that handshake
+/// fail (by dropping its datagrams, or with a forged alert) would otherwise
+/// read the username off the next one.
 fn identities<'a>(app_id: Option<&'a str>, username: &'a str) -> Vec<&'a str> {
-    let mut out: Vec<&str> = app_id.into_iter().filter(|id| !id.is_empty()).collect();
-    if !out.contains(&username) {
-        out.push(username);
+    match app_id.filter(|id| !id.is_empty()) {
+        Some(id) => vec![id],
+        None => vec![username],
     }
-    out
 }
 
 /// Whether an area, as `/entertainment_configuration/<id>` describes it,
@@ -914,8 +920,8 @@ mod tests {
     }
 
     #[test]
-    fn the_application_id_is_tried_before_the_username() {
-        assert_eq!(identities(Some("app-1"), "user"), vec!["app-1", "user"]);
+    fn the_username_is_only_an_identity_without_an_application_id() {
+        assert_eq!(identities(Some("app-1"), "user"), vec!["app-1"]);
         assert_eq!(identities(None, "user"), vec!["user"]);
         assert_eq!(identities(Some(""), "user"), vec!["user"]);
         assert_eq!(identities(Some("user"), "user"), vec!["user"]);

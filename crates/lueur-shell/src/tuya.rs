@@ -430,20 +430,25 @@ pub fn discover(
         }
         while set.join_next().await.is_some() {}
         let mut verified = located.lock().map(|l| l.clone()).unwrap_or_default();
-        // An announcement without a version still needs one.
+        // An announcement is proved like any other host, by a readable answer
+        // to the key: anything on the network can announce a bulb's id, with
+        // a version, from its own address, and would otherwise be taken for
+        // the bulb and sent every command meant for it. The version it gives
+        // is only tried first.
+        let mut set = tokio::task::JoinSet::new();
         for (id, (ip, version)) in found {
-            match version {
-                Some(v) => {
-                    verified.insert(id, (ip, v));
-                }
-                None => {
-                    if let Some(d) = devices.iter().find(|d| d.id == id)
-                        && let Ok((dev, _, v)) = connect_any(&id, &d.key, &ip, None).await
-                    {
-                        dev.close().await;
-                        verified.insert(id, (ip, v));
-                    }
-                }
+            let Some(key) = devices.iter().find(|d| d.id == id).map(|d| d.key.clone()) else {
+                continue;
+            };
+            set.spawn(async move {
+                let (dev, _, v) = connect_any(&id, &key, &ip, version).await.ok()?;
+                dev.close().await;
+                Some((id, (ip, v)))
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            if let Ok(Some((id, at))) = r {
+                verified.insert(id, at);
             }
         }
 
