@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A release is taken once it has been out a week, time for a hijacked
+    # one to be found and pulled. Security updates do not wait.
+    cooldown:
+      default-days: 7
     # Two pull requests rather than one: the patches, which never ask for a
     # change of code, and the minor versions, which do for a crate still at
     # 0.x. A major version comes alone. In one group, a single update that
@@ -33,3 +37,5 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

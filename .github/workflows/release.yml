@@ -43,6 +43,12 @@ jobs:
           fi
           # The app's version is the workspace's.
           version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)
+          # It names the tag and the files, and reaches shell commands in later
+          # jobs: only a plain version gets that far.
+          if ! printf '%s' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::Not a version in Cargo.toml: $version"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
             echo "v$version is already released"
@@ -288,7 +294,6 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.verify.outputs.version }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,7 +314,10 @@ jobs:
       # A draft until every file is up: the updater reads the latest public
       # release, and a draft has no tag yet, so a failed upload can simply be
       # run again. A draft left by a failed run is replaced.
+      # Only this step holds the token that can write the release.
       - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ "$(gh release view "v$VERSION" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
             gh release delete "v$VERSION" --yes
