@@ -436,6 +436,8 @@ impl<'a> Room<'a> {
     }
 
     /// True while every light of the scene does what it did when saved.
+    /// The curtains are left out: the mark on a scene is about light, and one
+    /// opened by hand since does not make the lighting another.
     pub fn shows_scene(&self, scene: &SavedScene) -> bool {
         let mut lights = scene.lights.iter().filter(|(id, _)| self.bound(id));
         let mut any = false;
@@ -670,6 +672,7 @@ mod tests {
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v))
                 .collect(),
+            covers: Default::default(),
         };
         assert!(room.shows_scene(&scene));
         let idle = status(vec![]);

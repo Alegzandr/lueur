@@ -1,6 +1,6 @@
 //! The Lighting page: the scenes saved, folding away, then the room's
 //! lights as cards, each with its own switch, under the switch for every
-//! light and the sleep timer; and after them, or beside them, the settings
+//! light and the sleep timer, then its curtains and shutters; and after them, or beside them, the settings
 //! (the modes, brightness, white and colour) for the whole room or for the
 //! one light whose card was clicked, with a getting-started card until the
 //! room is set up.
@@ -12,6 +12,7 @@
 mod actions;
 mod backdrop;
 mod controls;
+mod covers;
 mod glow;
 mod lights;
 mod model;
@@ -20,6 +21,8 @@ mod scenes;
 mod sleep;
 mod target;
 mod tune;
+
+pub(crate) use covers::{cover_buttons, cover_mark};
 
 use crate::i18n::t;
 use crate::state::{Lueur, View};
@@ -382,6 +385,7 @@ impl Render for LightingPage {
         let head = self.head(&theme, cx);
         let setup = self.setup(&theme, cx);
         let lights = self.lights(left_w, &theme, window, cx);
+        let covers = self.covers(left_w, &theme, window, cx);
         let scenes = (bound > 0).then(|| self.scenes(left_w, &theme, window, cx));
         let side = (bound > 0).then(|| {
             div()
@@ -401,7 +405,8 @@ impl Render for LightingPage {
             .gap(px(HEADING_ABOVE))
             .when(two, |d| d.w(px(left_w)).flex_none())
             .children(scenes)
-            .child(lights);
+            .child(lights)
+            .children(covers);
         div()
             .relative()
             .w_full()

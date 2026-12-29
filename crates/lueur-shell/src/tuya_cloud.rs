@@ -1,4 +1,5 @@
-//! The one-off Smart Life sign-in that imports a user's Tuya bulbs.
+//! The one-off Smart Life sign-in that imports a user's Tuya bulbs and
+//! curtain motors.
 //!
 //! Tuya bulbs only obey clients that know their *local key*, which the
 //! Smart Life app holds and never shows. Its "scan to log in" flow hands it
@@ -19,6 +20,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use hmac::{Hmac, Mac};
+use lueur_core::cover::tuya::{CATEGORIES, CoverDps, TuyaCover};
 use lueur_core::device::TuyaDevice;
 use lueur_core::device::tuya::TuyaDps;
 use md5::{Digest, Md5};
@@ -274,6 +276,19 @@ fn signed<B>(
     req
 }
 
+/// What an import brought back: the devices of the account that Lueur can
+/// drive.
+#[derive(Default)]
+pub struct Imported {
+    pub bulbs: Vec<TuyaDevice>,
+    pub covers: Vec<TuyaCover>,
+}
+
+enum Device {
+    Bulb(TuyaDevice),
+    Cover(TuyaCover),
+}
+
 impl Session {
     /// One signed, sealed request; returns the unsealed `result`.
     fn request(
@@ -347,10 +362,11 @@ impl Session {
         self.request(Method::Get, path, query, None)
     }
 
-    /// Every colour bulb in the user's homes that can be driven locally.
-    pub fn bulbs(&self) -> Result<Vec<TuyaDevice>> {
+    /// Every colour bulb and curtain motor in the user's homes that can be
+    /// driven locally.
+    pub fn devices(&self) -> Result<Imported> {
         let homes = self.get("/v1.0/m/life/users/homes", None)?;
-        let mut out: Vec<TuyaDevice> = Vec::new();
+        let mut out = Imported::default();
         for home in homes.as_array().into_iter().flatten() {
             let Some(home_id) = home.get("ownerId").map(id_string) else {
                 continue;
@@ -360,17 +376,21 @@ impl Session {
                 Some(json!({ "homeId": home_id })),
             )?;
             for d in devices.as_array().into_iter().flatten() {
-                if let Some(bulb) = self.bulb(d)?
-                    && !out.iter().any(|b| b.id == bulb.id)
-                {
-                    out.push(bulb);
+                match self.device(d)? {
+                    Some(Device::Bulb(b)) if !out.bulbs.iter().any(|x| x.id == b.id) => {
+                        out.bulbs.push(b);
+                    }
+                    Some(Device::Cover(c)) if !out.covers.iter().any(|x| x.id == c.id) => {
+                        out.covers.push(c);
+                    }
+                    _ => {}
                 }
             }
         }
         Ok(out)
     }
 
-    fn bulb(&self, d: &Value) -> Result<Option<TuyaDevice>> {
+    fn device(&self, d: &Value) -> Result<Option<Device>> {
         let text = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (id, key) = (text("id"), text("local_key"));
         // Sub-devices sit behind a gateway and have no LAN address of their own.
@@ -399,15 +419,26 @@ impl Session {
                 codes.insert(dp, code.to_string());
             }
         }
-        let Some(dps) = TuyaDps::from_codes(&codes) else {
-            return Ok(None);
-        };
-        Ok(Some(TuyaDevice {
-            id,
-            name: text("name"),
-            key,
-            product: text("product_name"),
-            dps,
+        let (name, product) = (text("name"), text("product_name"));
+        if CATEGORIES.contains(&text("category").as_str()) {
+            return Ok(CoverDps::from_codes(&codes).map(|dps| {
+                Device::Cover(TuyaCover {
+                    id,
+                    name,
+                    key,
+                    product,
+                    dps,
+                })
+            }));
+        }
+        Ok(TuyaDps::from_codes(&codes).map(|dps| {
+            Device::Bulb(TuyaDevice {
+                id,
+                name,
+                key,
+                product,
+                dps,
+            })
         }))
     }
 

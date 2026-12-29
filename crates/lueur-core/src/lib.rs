@@ -14,6 +14,8 @@
 //! * [`device`]: every bulb family (Yeelight, WiZ, LIFX, Govee, Hue, Nanoleaf)
 //!   behind one stream / power / identify interface, plus their discovery, and
 //!   the data points a Tuya bulb takes (its transport lives in the shell).
+//! * [`cover`]: the motorised curtains, blinds and shutters of the room, of
+//!   every family Lueur can move over the local network.
 //! * [`scene`]: lights held steady by hand, and the built-in moods.
 //! * [`show`]: light shows without a screen: palette fades, a candle, music.
 //! * [`stage`]: the music show: listening to the track, and playing it on
@@ -31,6 +33,7 @@
 pub mod bars;
 pub mod color;
 pub mod config;
+pub mod cover;
 pub mod device;
 pub mod engine;
 pub mod geometry;

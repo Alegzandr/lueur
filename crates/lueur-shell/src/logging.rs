@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn no_log_call_names_a_credential() {
-        const CREDENTIALS: [&str; 9] = [
+        const CREDENTIALS: [&str; 10] = [
             "username",
             "token",
             "key",
@@ -645,6 +645,7 @@ mod tests {
             "access_token",
             "refresh_token",
             "pairings",
+            "credential",
         ];
         let calls = log_calls();
         assert!(

@@ -227,7 +227,7 @@ mod tests {
                 ip: "192.168.1.3".into(),
                 token: "nano-secret".into(),
             }],
-            tuya: Vec::new(),
+            ..Pairings::default()
         }
     }
 

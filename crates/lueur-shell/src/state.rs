@@ -1,6 +1,7 @@
 //! The application state the commands and the workers share.
 
 use crate::auto;
+use crate::covers;
 use crate::error::{AppError, AppResult};
 use crate::identity::Unverified;
 use crate::manual::Manual;
@@ -24,6 +25,8 @@ pub struct AppState {
     /// Paired bridges and controllers the last search heard where Lueur
     /// cannot vouch for them, waiting for the user's word.
     pub unverified: Mutex<Vec<Unverified>>,
+    /// The curtain hubs whose button is being waited for.
+    pub cover_challenges: covers::Challenges,
     /// The running effects, one per mode.
     pub effects: runner::Effects,
     /// Lights being set by hand.
@@ -72,6 +75,7 @@ impl AppState {
             config: Mutex::new(config),
             vault: Mutex::new(vault),
             unverified: Mutex::new(Vec::new()),
+            cover_challenges: covers::Challenges::default(),
             effects: runner::Effects::default(),
             manual,
             auto_owner: Mutex::new(auto::Owner::default()),

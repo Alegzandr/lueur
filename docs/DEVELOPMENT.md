@@ -25,6 +25,9 @@ lueur/
 │   │                     wire.rs traces what each stream sends,
 │   │                     relink.rs brings dropped bulbs back, lease.rs
 │   │                     shares bulbs with other computers running Lueur
+│   ├─ cover/             Curtains and shutters: somfy, tuya, shelly,
+│   │                     dirigera, powerview, motion, bond, behind one
+│   │                     discover/read/send API
 │   └─ config.rs          Persisted settings
 ├─ crates/lueur-shell/    The desktop service, no GUI: what the window calls
 │   ├─ capture.rs         Screen capture behind a FrameSource trait
@@ -39,6 +42,7 @@ lueur/
 │   ├─ audio.rs           What the computer plays, for the music show
 │   │  └─ apps.rs        Windows: one application's sound
 │   ├─ lights.rs          Everyday control shared by window and tray
+│   ├─ covers.rs          Curtains and shutters: finding, pairing, moving them
 │   ├─ manual.rs          Lights set by hand, through the flash guard
 │   ├─ auto.rs            Windows: Screen on while a game or video is fullscreen
 │   ├─ natural.rs         The natural light, following the time of day
@@ -70,6 +74,7 @@ lueur/
 │   ├─ single.rs          One instance at a time, under the Tauri plugin's names
 │   ├─ update.rs          Startup splash and the hourly check, over lueur_shell::update
 │   ├─ state.rs           What the window shows, the actions every page shares
+│   ├─ covers.rs          Where the curtains stand, and the actions on them
 │   ├─ host.rs            The shell's events, carried to the window's thread
 │   ├─ theme.rs           Design tokens in OKLCH, one dark theme
 │   ├─ i18n.rs            The strings of locales/, by key, in the current language

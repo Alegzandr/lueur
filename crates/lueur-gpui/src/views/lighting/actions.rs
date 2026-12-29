@@ -489,7 +489,8 @@ impl Lueur {
         }
     }
 
-    /// Save what every light with a bulb does now as `name`, replacing the
+    /// Save what every light with a bulb does now, and where the curtains
+    /// stand, as `name`, replacing the
     /// scene of that name if there is one.
     pub fn save_scene(&mut self, name: &str, cx: &mut Context<Self>) {
         let room = Room::of(self);
@@ -499,12 +500,14 @@ impl Lueur {
             .iter()
             .map(|b| (b.light_id.clone(), room.record_of(&b.light_id)))
             .collect();
+        let covers = self.cover_openings();
         let same = scene_named(&self.config.scenes, name).map(|s| s.id.clone());
         let name = name.trim().to_string();
         self.edit(cx, move |c| match same {
             Some(id) => {
                 if let Some(s) = c.scenes.iter_mut().find(|s| s.id == id) {
                     s.lights = lights;
+                    s.covers = covers;
                 }
             }
             None => {
@@ -515,6 +518,7 @@ impl Lueur {
                     id: format!("scene-{}", base36(millis)),
                     name,
                     lights,
+                    covers,
                 });
             }
         });
@@ -542,11 +546,13 @@ impl Lueur {
     }
 
     /// Bring a scene back: each light plays, follows or shows what it did
-    /// when the scene was saved. Lights added since are left as they are.
+    /// when the scene was saved, and the curtains go back to where they
+    /// stood. Lights and curtains added since are left as they are.
     pub fn recall_scene(&mut self, scene: SavedScene, cx: &mut Context<Self>) {
         if self.busy || self.pending.is_some() {
             return;
         }
+        self.recall_covers(&scene.covers, cx);
         let room = Room::of(self);
         let lights: Vec<(String, SceneLight)> = scene
             .lights

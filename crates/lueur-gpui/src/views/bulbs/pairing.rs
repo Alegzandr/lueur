@@ -13,7 +13,7 @@ use gpui::{
 };
 use lueur_core::device::DiscoveredDevice;
 use lueur_shell::error::AppError;
-use lueur_shell::service::{self, TuyaLogin};
+use lueur_shell::service::{self, TuyaImport, TuyaLogin};
 use lueur_shell::tuya_cloud::normalize_code;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,7 +50,7 @@ pub enum Tuya {
     /// Imported; looking for the bulbs on the network.
     Adding,
     Done {
-        imported: usize,
+        imported: TuyaImport,
         added: usize,
         /// Bulbs found but left for the user to place, since lights wait
         /// for a bulb and new ones would duplicate them.
@@ -75,16 +75,19 @@ pub fn user_code_problem(code: &str) -> Option<&'static str> {
 
 /// What came of a Smart Life import, sentence by sentence.
 fn tuya_summary(
-    imported: usize,
+    imported: TuyaImport,
     added: usize,
     missing: bool,
     ready: usize,
     cx: &App,
 ) -> Vec<String> {
-    if imported == 0 {
+    if imported.bulbs + imported.covers == 0 {
         return vec![t(cx, "tuya_none").to_string()];
     }
     let mut out = Vec::new();
+    if imported.covers > 0 {
+        out.push(tn(cx, "tuya_covers", imported.covers));
+    }
     if added > 0 {
         out.push(tn(cx, "tuya_added", added));
     }
@@ -414,7 +417,7 @@ impl BulbsPage {
     }
 
     /// Look again for the Smart Life bulbs that did not answer.
-    fn search_tuya_again(&mut self, imported: usize, cx: &mut Context<Self>) {
+    fn search_tuya_again(&mut self, imported: TuyaImport, cx: &mut Context<Self>) {
         self.tuya_run += 1;
         let run = self.tuya_run;
         cx.spawn(async move |this, cx| finish_import(&this, cx, imported, run).await)
@@ -706,7 +709,7 @@ impl BulbsPage {
 
     fn tuya_done(
         &mut self,
-        imported: usize,
+        imported: TuyaImport,
         added: usize,
         missing: bool,
         theme: &Theme,
@@ -890,7 +893,12 @@ fn tuya_text() -> gpui::Div {
 /// When lights drawn without a bulb are waiting, adding new lights would
 /// duplicate them: the user is asked to pick instead, with a button to add
 /// them all anyway.
-async fn finish_import(this: &WeakEntity<BulbsPage>, cx: &mut AsyncApp, imported: usize, run: u64) {
+async fn finish_import(
+    this: &WeakEntity<BulbsPage>,
+    cx: &mut AsyncApp,
+    imported: TuyaImport,
+    run: u64,
+) {
     let current = this.update(cx, |p, cx| {
         let current = p.tuya_run == run;
         if current {
@@ -902,7 +910,8 @@ async fn finish_import(this: &WeakEntity<BulbsPage>, cx: &mut AsyncApp, imported
     if !current.unwrap_or(false) {
         return;
     }
-    if imported > 0 {
+    // The search for curtains follows the one for bulbs by itself.
+    if imported.bulbs + imported.covers > 0 {
         super::scan(this, cx, 6000, false, true).await;
     }
     let _ = this.update(cx, |p, cx| {
@@ -944,7 +953,7 @@ async fn finish_import(this: &WeakEntity<BulbsPage>, cx: &mut AsyncApp, imported
             // Every Smart Life bulb heard, bound or not, against every one
             // imported: fewer heard means some did not answer, though not
             // how many, since bound ones may come from another account.
-            missing: found.len() < imported,
+            missing: found.len() < imported.bulbs,
         });
         cx.notify();
     });

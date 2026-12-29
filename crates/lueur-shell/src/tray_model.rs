@@ -3,17 +3,20 @@
 //! The tray is how Lueur is used mid-game, and how the lights are switched
 //! without opening the window: the menu says what the lights show, starts
 //! and stops following the screen and the effects, applies the moods, sets the
-//! sleep timer, turns every light on or off and, once an update is
+//! sleep timer, turns every light on or off, opens and closes the curtains
+//! where there are some and, once an update is
 //! installed, restarts into it. What plays and what the
 //! room shows are ticked. Its labels follow the interface language the
 //! frontend reports, in the interface's words.
 
 use crate::Shell;
-use crate::error::AppResult;
+use crate::covers;
+use crate::error::{AppError, AppResult};
 use crate::lights;
 use crate::runner::Mode;
 use crate::state::AppState;
 use lueur_core::config::AppConfig;
+use lueur_core::cover::CoverCommand;
 use lueur_core::scene::{LightState, MOODS, NATURAL};
 use lueur_core::show::{SHOWS, ShowKind};
 use std::sync::{Arc, Mutex};
@@ -36,6 +39,8 @@ struct Labels {
     sleep_cancel: &'static str,
     all_on: &'static str,
     all_off: &'static str,
+    covers_open: &'static str,
+    covers_close: &'static str,
     open: &'static str,
     quit: &'static str,
     /// The update installed while the app runs, a restart away.
@@ -59,6 +64,8 @@ fn labels(lang: &str) -> Labels {
             sleep_cancel: "Annuler le minuteur",
             all_on: "Tout allumer",
             all_off: "Tout éteindre",
+            covers_open: "Ouvrir les rideaux et volets",
+            covers_close: "Fermer les rideaux et volets",
             open: "Ouvrir Lueur",
             quit: "Quitter Lueur",
             update: "Redémarrer pour mettre à jour",
@@ -77,6 +84,8 @@ fn labels(lang: &str) -> Labels {
             sleep_cancel: "Cancel the timer",
             all_on: "All on",
             all_off: "All off",
+            covers_open: "Open the curtains and blinds",
+            covers_close: "Close the curtains and blinds",
             open: "Open Lueur",
             quit: "Quit Lueur",
             update: "Restart to update",
@@ -214,6 +223,7 @@ pub struct Shown {
     lang: &'static str,
     now: Now,
     has_lights: bool,
+    has_covers: bool,
     timer: Option<u32>,
     /// The version installed and waiting for a restart, if any.
     update: Option<String>,
@@ -226,6 +236,7 @@ pub fn shown(shell: &Shell) -> Shown {
         lang: language(state),
         now: now(state),
         has_lights: state.lock_config().is_ok_and(|c| !c.bindings.is_empty()),
+        has_covers: state.lock_config().is_ok_and(|c| !c.covers.is_empty()),
         timer: crate::sleep::minutes(state),
         update: shell.update_ready(),
     }
@@ -373,9 +384,14 @@ pub fn menu(shown: &Shown) -> Vec<Item> {
         action("all_on", l.all_on, has_lights),
         action("all_off", l.all_off, has_lights),
         Item::Separator,
-        action("open", l.open, true),
-        action("quit", l.quit, true),
     ]);
+    // Only for a room that has some: most have none.
+    if shown.has_covers {
+        items.push(action("covers_open", l.covers_open, true));
+        items.push(action("covers_close", l.covers_close, true));
+        items.push(Item::Separator);
+    }
+    items.extend([action("open", l.open, true), action("quit", l.quit, true)]);
     items
 }
 
@@ -409,6 +425,8 @@ pub fn act(shell: &Arc<Shell>, id: &str) -> Outcome {
         }),
         "all_on" => in_background(shell, |state| lights::set_all_power(state, true).map(drop)),
         "all_off" => in_background(shell, |state| lights::set_all_power(state, false).map(drop)),
+        "covers_open" => move_covers(shell, CoverCommand::Open),
+        "covers_close" => move_covers(shell, CoverCommand::Close),
         "sleep_cancel" => {
             if let Err(e) = crate::sleep::set(shell, None) {
                 log::warn!("cannot cancel the sleep timer: {e}");
@@ -452,6 +470,25 @@ pub fn act(shell: &Arc<Shell>, id: &str) -> Outcome {
         }
     }
     Outcome::Done
+}
+
+/// Move every cover of the room one way.
+fn move_covers(shell: &Arc<Shell>, command: CoverCommand) {
+    in_background(shell, move |state| {
+        let moves: Vec<_> = state
+            .lock_config()?
+            .covers
+            .iter()
+            .map(|c| (c.id.clone(), command))
+            .collect();
+        let result = covers::send(state, &moves)?;
+        // Nobody sees a tally from the tray: one that stayed put is an error.
+        if result.failures.is_empty() {
+            Ok(())
+        } else {
+            Err(AppError::new("cover_unreachable").subject(result.failures.join(", ")))
+        }
+    });
 }
 
 /// Run a tray action off the event-loop thread (bulbs can take seconds to
@@ -554,6 +591,25 @@ mod tests {
         let now = Now::of(&cfg, vec![Mode::Ambilight], &all);
         assert_eq!(now.mood, None);
         assert_eq!(now.line("fr"), "En cours\u{a0}: Écran");
+    }
+
+    #[test]
+    fn the_curtains_are_offered_only_where_there_are_some() {
+        let shown = |has_covers| Shown {
+            lang: "fr",
+            now: Now::of(&room(serde_json::json!({}), &[]), vec![], &[]),
+            has_lights: true,
+            has_covers,
+            timer: None,
+            update: None,
+        };
+        let offers = |s: &Shown| {
+            menu(s)
+                .iter()
+                .any(|i| matches!(i, Item::Action { id, .. } if id == "covers_close"))
+        };
+        assert!(offers(&shown(true)));
+        assert!(!offers(&shown(false)));
     }
 
     #[test]

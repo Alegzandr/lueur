@@ -352,6 +352,9 @@ fn toast_view(
         .child(
             div()
                 .flex_1()
+                // Without it a long message runs past the toast on one line,
+                // and takes the close button with it.
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(size::S1))

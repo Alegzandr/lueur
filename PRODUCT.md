@@ -29,7 +29,8 @@ whatever their brand, and takes care of the details the bulbs' own apps
 leave out. Each light has its power, brightness, white and colour; moods
 (Natural light, Daylight, Reading, Relax, Night light) and effects (Music,
 Rainbow, Sunset, Ocean, Candle) go to the whole room or to chosen lights; a
-sleep timer fades everything off. With Screen, the light around you follows
+sleep timer fades everything off. Motorised curtains and shutters, which set
+how much daylight comes in, open and close beside the lights. With Screen, the light around you follows
 what's on screen: you sketch your room, place the screen, the seat and each
 light where it really stands, and each light mirrors the part of the
 picture that matches its place.

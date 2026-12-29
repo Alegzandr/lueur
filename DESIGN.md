@@ -259,7 +259,8 @@ always drawn through `ui::icon()`. Regular is Iconoir's stroke at 1.6 (1.5
 blurs at 100 % scale), bold at 2 for 12px and below, and fill is Iconoir's
 solid glyph where it has one, the bold one otherwise; the current page in
 the sidebar takes it. Iconoir has no power symbol: `power` is drawn in its
-grid and stroke.
+grid and stroke, and so are `up`, `down`, `stop` and `blinds`, for the
+curtains.
 
 ### Hierarchy
 - **Title** (600, 30px, line-height 1.1): the one large page

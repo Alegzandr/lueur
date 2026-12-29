@@ -11,6 +11,7 @@
 
 mod app;
 mod assets;
+mod covers;
 mod host;
 mod i18n;
 mod single;

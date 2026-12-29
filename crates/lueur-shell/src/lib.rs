@@ -16,6 +16,7 @@ pub mod auto;
 pub mod autostart;
 mod awake;
 pub mod capture;
+pub mod covers;
 pub mod devices;
 pub mod error;
 pub mod identity;

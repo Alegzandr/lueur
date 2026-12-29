@@ -459,3 +459,23 @@ log file holds.
   someone has run it on real hardware, and in `first_text` and `tip_5`.
 - A trace log of a few seconds of Screen on the real device, attached to
   the pull request, if you have one.
+
+## Curtains and shutters
+
+A family of motorised curtains is simpler: no stream, no colour, a few
+commands. It lives in `crates/lueur-core/src/cover/`, one file each;
+`shelly.rs` is the shortest to copy, `somfy.rs` shows a token and a pinned
+certificate, `bond.rs` a gesture on the hub.
+
+- Add it to `Family` and `CoverKind` in `cover/mod.rs`, and its `browse`,
+  `read` and `send` to the matches there. The compiler names the rest.
+- A position is a percentage where 100 is open and 0 is closed, whatever
+  the family counts: turn it over with `flip` if need be.
+- List only what lets daylight into a room. Gates, garage doors, awnings and
+  windows are left out in the parser, with a test, since *Close all* must
+  never reach them.
+- Nothing moves a motor but the user: no effect, timer or search may send a
+  command.
+- Its name goes in `family_name` in `crates/lueur-gpui/src/covers.rs`, how it
+  is paired in `how_key` in `views/bulbs/covers.rs`, and what it needs in the
+  `cover_tip_` strings and the README's table.

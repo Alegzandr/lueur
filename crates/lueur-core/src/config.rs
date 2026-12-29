@@ -3,6 +3,7 @@
 //! The shell decides where the data directory is (see `crates/lueur-shell/src/paths.rs`);
 //! this module only reads and writes `config.json` inside it.
 
+use crate::cover::Cover;
 use crate::device::{DeviceKind, Endpoint, Pairings};
 use crate::engine::EngineSettings;
 use crate::geometry::Room;
@@ -224,6 +225,9 @@ pub struct AppConfig {
     /// in the order they are shown. The interface records and recalls them.
     #[serde(default)]
     pub scenes: Vec<SavedScene>,
+    /// The motorised curtains, blinds and shutters added to the room.
+    #[serde(default)]
+    pub covers: Vec<Cover>,
 }
 
 /// The whole room as the user saved it: what each light did then.
@@ -235,6 +239,11 @@ pub struct SavedScene {
     /// entry, and is left as it is when the scene comes back.
     #[serde(default)]
     pub lights: BTreeMap<String, SceneLight>,
+    /// How far each curtain or shutter was open, as a percentage, by cover
+    /// id. One that did not say where it stood has no entry, and is left as
+    /// it is.
+    #[serde(default)]
+    pub covers: BTreeMap<String, u8>,
 }
 
 /// What one light did in a saved scene.
@@ -292,6 +301,7 @@ impl Default for AppConfig {
             modes: BTreeMap::new(),
             safety: SafetySettings::default(),
             scenes: Vec::new(),
+            covers: Vec::new(),
         }
     }
 }

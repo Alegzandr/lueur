@@ -103,6 +103,21 @@ fn fill(cfg: &mut AppConfig, sealed: Sealed) {
             t.key.clone_from(&s.key);
         }
     }
+    for h in &mut cfg.pairings.covers {
+        if let Some(s) = p.covers.iter().find(|x| x.id == h.id)
+            && h.credential.is_empty()
+            && !s.credential.is_empty()
+        {
+            *h = s.clone();
+        }
+    }
+    for t in &mut cfg.pairings.tuya_covers {
+        if let Some(s) = p.tuya_covers.iter().find(|x| x.id == t.id)
+            && t.key.is_empty()
+        {
+            t.key.clone_from(&s.key);
+        }
+    }
     for b in &mut cfg.bindings {
         let Some(s) = sealed.bindings.iter().find(|s| {
             s.light_id == b.light_id
@@ -131,6 +146,8 @@ fn strip(cfg: &AppConfig) -> AppConfig {
     });
     p.nanoleaf.iter_mut().for_each(|n| n.token.clear());
     p.tuya.iter_mut().for_each(|t| t.key.clear());
+    p.covers.iter_mut().for_each(|h| h.credential.clear());
+    p.tuya_covers.iter_mut().for_each(|t| t.key.clear());
     for b in &mut cfg.bindings {
         if let Some(c) = credential_mut(&mut b.kind) {
             c.clear();
@@ -148,6 +165,8 @@ pub fn holds_credentials(cfg: &AppConfig) -> bool {
     p.hue.iter().any(|h| !h.username.is_empty())
         || p.nanoleaf.iter().any(|n| !n.token.is_empty())
         || p.tuya.iter().any(|t| !t.key.is_empty())
+        || p.covers.iter().any(|h| !h.credential.is_empty())
+        || p.tuya_covers.iter().any(|t| !t.key.is_empty())
         || cfg
             .bindings
             .iter()
@@ -314,6 +333,8 @@ fn write(data_dir: &Path, body: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lueur_core::cover::tuya::TuyaCover;
+    use lueur_core::cover::{CoverHub, Family};
     use lueur_core::device::{HueBridge, TuyaDevice};
 
     fn config() -> AppConfig {
@@ -331,6 +352,22 @@ mod tests {
                     id: "t1".into(),
                     name: "lamp".into(),
                     key: "tuya-secret".into(),
+                    product: String::new(),
+                    dps: Default::default(),
+                }],
+                covers: vec![CoverHub {
+                    family: Family::Somfy,
+                    id: "somfy:1".into(),
+                    name: "TaHoma".into(),
+                    ip: "192.168.1.4".into(),
+                    port: 8443,
+                    credential: "somfy-secret".into(),
+                    cert: "ab".repeat(32),
+                }],
+                tuya_covers: vec![TuyaCover {
+                    id: "c1".into(),
+                    name: "curtain".into(),
+                    key: "curtain-secret".into(),
                     product: String::new(),
                     dps: Default::default(),
                 }],

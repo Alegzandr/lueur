@@ -17,6 +17,10 @@ if-addrs = "0.15.0"
 # already builds, so no new crate.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17"
+# The single AES block a Motion Blinds gateway asks for as proof of its key
+# (cover/motion.rs), which ring does not offer. Already in the tree through
+# the shell's aes-gcm.
+aes = "0.9.3"
 # The interface an mDNS query leaves from (device/mdns.rs), which the
 # standard library cannot choose. Already in the tree through Tauri.
 socket2 = "0.6"

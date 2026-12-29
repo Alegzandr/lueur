@@ -85,7 +85,7 @@ impl Access {
         })?;
         let body = body.map(Value::to_string);
         http::request_headed(
-            pin,
+            http::Trust::Pinned(pin),
             method,
             &self.ip,
             hue::TLS_PORT,

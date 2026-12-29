@@ -11,6 +11,7 @@ pub(crate) mod actions;
 pub(crate) mod brands;
 mod check;
 pub(crate) mod controls;
+mod covers;
 mod lights;
 mod network;
 mod pairing;
@@ -20,6 +21,7 @@ use crate::state::{Lueur, View};
 use crate::theme::{size, theme};
 use crate::ui::{self, SmoothScroll, TextInput};
 use controls::{Look, btn, spinner};
+use covers::CoversPanel;
 use gpui::{
     AnyElement, AsyncApp, Context, Entity, FocusHandle, IntoElement, Render, Role, SharedString,
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
@@ -40,6 +42,8 @@ pub struct BulbsPage {
     discovered: Vec<DiscoveredDevice>,
     scanning: bool,
     has_scanned: bool,
+    /// The curtains and shutters: their own search, pairing and list.
+    covers: Entity<CoversPanel>,
     pairing: Option<Pairing>,
     /// Bumped by every pairing started or cancelled, so an older one still
     /// waiting on the device knows to stop.
@@ -92,6 +96,7 @@ impl BulbsPage {
             discovered: Vec::new(),
             scanning: false,
             has_scanned: false,
+            covers: cx.new(|cx| CoversPanel::new(lueur.clone(), cx)),
             pairing: None,
             pair_run: 0,
             tuya: None,
@@ -112,11 +117,14 @@ impl BulbsPage {
             _ticker: None,
             _subs: vec![first_visit],
         };
-        // Bound bulbs may have moved since the last launch: a quiet search
+        // Bound bulbs, and curtains, may have moved since the last launch: a quiet search
         // finds them at their new address before any light is set.
         let (bound, shown) = {
             let l = lueur.read(cx);
-            (!l.config.bindings.is_empty(), l.view == View::Bulbs)
+            (
+                !l.config.bindings.is_empty() || !l.config.covers.is_empty(),
+                l.view == View::Bulbs,
+            )
         };
         if bound || shown {
             page.scan(SEARCH_MS, !shown, cx);
@@ -175,6 +183,9 @@ impl BulbsPage {
         cx: &mut Context<Self>,
     ) {
         self.scanning = false;
+        // After the bulbs rather than with them: a Smart Life device takes
+        // one connection at a time.
+        self.covers.update(cx, |c, cx| c.search(quiet, cx));
         let found = match result {
             Ok(found) => found,
             Err(e) => {
@@ -473,7 +484,8 @@ impl Render for BulbsPage {
             .children(check)
             .children(pairing)
             .children(tuya)
-            .child(columns);
+            .child(columns)
+            .child(self.covers.clone());
         div().flex().justify_center().child(page)
     }
 }

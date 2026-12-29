@@ -13,7 +13,8 @@ and no npm step.
 
 - `crates/lueur-core/`: pure Rust, no GUI, fully unit-tested. Colour, room
   geometry, the engine, the music stage, the photosensitivity guard, and
-  every bulb family behind one API.
+  every bulb family behind one API, and the curtains and shutters
+  (`cover/`) behind another.
 - `crates/lueur-shell/`: the desktop service, no GUI. Screen capture, the
   live loops, the bulbs, secrets, the background workers, the updates and
   the commands a window calls (`service.rs`), behind a `Host` the window
@@ -57,7 +58,10 @@ CI runs all of the checks above; a change is done when they pass.
 - **Photosensitivity.** Every mode's output goes through the `FlashGuard` in
   `crates/lueur-core/src/safety.rs` (WCAG 2.3.1, at most three flashes a
   second). Never route light around it.
-- **Privacy.** Bulbs are reached only at private addresses. The only outside
+- **Motors.** A curtain or shutter only moves when the user asks (its card,
+  the tray, a scene), never for an effect, a timer or a search. Gates, garage
+  doors, awnings and windows are never listed.
+- **Privacy.** Bulbs and curtain hubs are reached only at private addresses. The only outside
   traffic is the update check and the Smart Life sign-in. Credentials stay
   out of the UI and out of exported configurations (`crates/lueur-shell/src/secrets.rs`).
 - **Two languages.** Every user-facing string goes in `locales/en.json` and

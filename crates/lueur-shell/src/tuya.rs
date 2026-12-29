@@ -192,6 +192,41 @@ pub fn power(ep: &Endpoint) -> io::Result<bool> {
     })
 }
 
+/// The version to speak to a cover, once a search found it.
+fn known_version(version: &str) -> io::Result<Version> {
+    parse_version(version)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "its version is not known yet"))
+}
+
+/// Write `value` to the curtain motor `id`, over the version a search found
+/// it to speak. No other is tried: a motor that is off fails at once rather
+/// than after one wait per version.
+pub fn write_dps(id: &str, key: &str, ip: &str, version: &str, value: Value) -> io::Result<()> {
+    ipv4(ip)?;
+    let version = known_version(version)?;
+    trace(&Wire::new("tuya", id), &value);
+    rt().block_on(async {
+        let (dev, _) = connect(id, key, ip, version, PROBE_TIMEOUT).await?;
+        let sent = dev.set_dps(value).await.map_err(io_err);
+        // Commands are queued; give the write a moment before hanging up.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        dev.close().await;
+        sent
+    })
+}
+
+/// The data points of the curtain motor `id`, as it gives them when it is
+/// reached.
+pub fn read_dps(id: &str, key: &str, ip: &str, version: &str) -> io::Result<Value> {
+    ipv4(ip)?;
+    let version = known_version(version)?;
+    rt().block_on(async {
+        let (dev, status) = connect(id, key, ip, version, PROBE_TIMEOUT).await?;
+        dev.close().await;
+        Ok(status)
+    })
+}
+
 /// Light the bulb at `color`, full brightness.
 pub fn identify(ep: &Endpoint, color: Rgb) -> io::Result<()> {
     let output = BulbOutput::Color {

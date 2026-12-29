@@ -1,5 +1,5 @@
-//! Just enough HTTP/1.1 to talk to a Hue bridge or a Nanoleaf controller on
-//! the LAN: bounded in size and time. One-off calls get a connection each; a
+//! Just enough HTTP/1.1 to talk to a Hue bridge, a Nanoleaf controller or a
+//! shutter hub on the LAN: bounded in size and time. One-off calls get a connection each; a
 //! [`Client`] keeps one open for a stream that sends a request every frame.
 //!
 //! A request goes in the clear, or over TLS to one certificate only
@@ -119,12 +119,13 @@ pub fn request_with(
     exchange(&mut conn, addr, method, path, body, &[], false).map(|(response, _)| response)
 }
 
-/// A request to the holder of the `pin` certificate, with `headers` of our
-/// own: a key a newer API takes there rather than in the path. Over TLS
-/// only, since they carry it.
+/// [`request_with`], with `headers` of our own: a key a newer API takes
+/// there rather than in the path. Whoever is on the path reads it when
+/// `trust` is [`Trust::Clear`], which is only for a hub that offers nothing
+/// better.
 #[allow(clippy::too_many_arguments)]
 pub fn request_headed(
-    pin: [u8; 32],
+    trust: Trust,
     method: &str,
     ip: &str,
     port: u16,
@@ -136,7 +137,7 @@ pub fn request_headed(
     let addr = address(ip, port)?;
     check_path(path)?;
     check_headers(headers)?;
-    let mut conn = connect(addr, Trust::Pinned(pin), timeout)?;
+    let mut conn = connect(addr, trust, timeout)?;
     exchange(&mut conn, addr, method, path, body, headers, false).map(|(response, _)| response)
 }
 
@@ -454,7 +455,13 @@ fn exchange(
         req.push_str(&format!("{name}: {value}\r\n"));
     }
     if !body.is_empty() || method != "GET" {
-        req.push_str("Content-Type: application/json\r\n");
+        // Everything here is JSON, but for a caller that says otherwise.
+        if !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        {
+            req.push_str("Content-Type: application/json\r\n");
+        }
         req.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     req.push_str("\r\n");

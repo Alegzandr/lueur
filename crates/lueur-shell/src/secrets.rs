@@ -268,11 +268,30 @@ pub fn merge_pairings(pairings: &mut Pairings, imported: Pairings) {
             pairings.tuya.push(t);
         }
     }
+    for h in imported
+        .covers
+        .into_iter()
+        .filter(|h| !h.credential.is_empty())
+    {
+        if !pairings.covers.iter().any(|x| x.id == h.id) {
+            pairings.covers.push(h);
+        }
+    }
+    for t in imported
+        .tuya_covers
+        .into_iter()
+        .filter(|t| !t.key.is_empty())
+    {
+        if !pairings.tuya_covers.iter().any(|x| x.id == t.id) {
+            pairings.tuya_covers.push(t);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lueur_core::cover::{CoverHub, Family};
     use lueur_core::device::{HueBridge, NanoleafPairing, TuyaDevice};
 
     fn pairings() -> Pairings {
@@ -296,6 +315,16 @@ mod tests {
                 product: String::new(),
                 dps: Default::default(),
             }],
+            covers: vec![CoverHub {
+                family: Family::Bond,
+                id: "bond:1".into(),
+                name: "Bond".into(),
+                ip: "192.168.1.5".into(),
+                port: 80,
+                credential: "bond-secret".into(),
+                cert: String::new(),
+            }],
+            tuya_covers: Vec::new(),
         }
     }
 

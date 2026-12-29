@@ -26,6 +26,8 @@ pub mod wire;
 pub mod wiz;
 
 use crate::color::{BulbOutput, Rgb};
+use crate::cover::CoverHub;
+use crate::cover::tuya::TuyaCover;
 use crate::show::OwnLoop;
 use crate::yeelight::{self, Effect, MusicConnection, YeelightControl};
 use common::{Driver, Mailbox};
@@ -266,6 +268,12 @@ pub struct Pairings {
     pub nanoleaf: Vec<NanoleafPairing>,
     #[serde(default)]
     pub tuya: Vec<TuyaDevice>,
+    /// The hubs of the curtains and shutters.
+    #[serde(default)]
+    pub covers: Vec<CoverHub>,
+    /// The curtain motors imported from Smart Life.
+    #[serde(default)]
+    pub tuya_covers: Vec<TuyaCover>,
 }
 
 /// A credential as `Debug` shows it: whether there is one, never what it
@@ -907,6 +915,22 @@ mod tests {
                 key: "tuya-secret".into(),
                 product: String::new(),
                 dps: tuya::TuyaDps::default(),
+            }],
+            covers: vec![CoverHub {
+                family: crate::cover::Family::Bond,
+                id: "bond:1".into(),
+                name: "Bond".into(),
+                ip: "192.168.1.5".into(),
+                port: 80,
+                credential: "bond-secret".into(),
+                cert: String::new(),
+            }],
+            tuya_covers: vec![TuyaCover {
+                id: "c".into(),
+                name: "Curtain".into(),
+                key: "curtain-secret".into(),
+                product: String::new(),
+                dps: Default::default(),
             }],
         };
         let shown = format!("{pairings:?}");

@@ -3752,6 +3752,7 @@ dependencies = [
 name = "lueur-core"
 version = "0.25.2"
 dependencies = [
+ "aes",
  "if-addrs",
  "log",
  "ring",

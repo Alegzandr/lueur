@@ -16,7 +16,7 @@
 //! * The config export and import write and read only the file the user picks
 //!   in the system's own save and open dialogs, which the front end opens; a
 //!   page or a script never names the path.
-//! * Credentials (Hue, Nanoleaf, Tuya keys) never reach the interface nor an
+//! * Credentials (Hue, Nanoleaf, Tuya and curtain hub keys) never reach the interface nor an
 //!   exported file: see `secrets.rs`.
 //! * Every bulb address is a private or link-local IPv4 (`validate_ip`),
 //!   whether it comes from the interface, an imported file or discovery.
@@ -24,6 +24,7 @@
 
 use crate::audio::{self, AudioSources};
 use crate::capture::{self, MonitorInfo};
+use crate::covers;
 use crate::devices;
 use crate::error::{AppError, AppResult};
 use crate::lights::{self, PowerResult, unreachable, validate_ip};
@@ -35,10 +36,11 @@ use crate::tuya_cloud::{self, CloudError};
 use crate::{Shell, autostart};
 use lueur_core::color::Rgb;
 use lueur_core::config::AppConfig;
+use lueur_core::cover::{CoverCommand, CoverHub, CoverState};
 use lueur_core::device::relink::Link;
 use lueur_core::device::{self, DeviceKind, DiscoveredDevice, Endpoint, hue, nanoleaf};
 use lueur_core::scene::LightState;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -173,6 +175,7 @@ fn validate_addresses(config: &AppConfig) -> AppResult<()> {
         .map(|b| &b.ip)
         .chain(pairings.hue.iter().map(|h| &h.ip))
         .chain(pairings.nanoleaf.iter().map(|n| &n.ip))
+        .chain(covers::addresses(config))
         .try_for_each(|ip| validate_ip(ip))
 }
 
@@ -186,33 +189,38 @@ fn validate_addresses(config: &AppConfig) -> AppResult<()> {
 /// hand switch them. So are the modes recorded for each light: starting and
 /// stopping effects records them. So is what each light was set to: the
 /// interface's copy may predate a mood, the tray or the natural light, and
-/// would put the old states back.
+/// would put the old states back. So is where each cover was last reached,
+/// which a search follows.
 ///
 /// A slider drag saves several times a second, so the front end calls this
 /// off its UI thread, and the tray menu is only rebuilt when what it shows
 /// changed. New wall colours are shown at once on the lights set by hand.
 pub fn save_config(shell: &Shell, mut config: AppConfig) -> AppResult<()> {
     let state: &AppState = shell;
-    let (had_lights, repainted) = {
+    let (had, repainted) = {
         let mut guard = state.lock_config()?;
-        let had_lights = !guard.bindings.is_empty();
+        let had = (!guard.bindings.is_empty(), !guard.covers.is_empty());
         let repainted = guard.room.wall != config.room.wall;
         config.pairings = guard.pairings.clone();
         config.natural = guard.natural.clone();
         config.natural_scale = guard.natural_scale.clone();
         config.modes = guard.modes.clone();
         config.states = guard.states.clone();
+        covers::keep_reached(&mut config.covers, &guard.covers);
         validate_addresses(&config)?;
         secrets::restore_bindings(&mut config, &guard.bindings);
         *guard = config;
-        (had_lights, repainted)
+        (had, repainted)
     };
-    let has_lights = !state.lock_config()?.bindings.is_empty();
+    let has = {
+        let cfg = state.lock_config()?;
+        (!cfg.bindings.is_empty(), !cfg.covers.is_empty())
+    };
     persist_and_go_live(state)?;
     if repainted {
         lights::rewall(state);
     }
-    if has_lights != had_lights {
+    if has != had {
         shell.tray_refresh();
     }
     Ok(())
@@ -389,6 +397,13 @@ pub struct TuyaLogin {
     pub svg: String,
 }
 
+/// What a Smart Life import brought back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TuyaImport {
+    pub bulbs: usize,
+    pub covers: usize,
+}
+
 fn cloud_error(e: CloudError) -> AppError {
     match e {
         CloudError::Unreachable(_) => AppError::new("cloud_unreachable").detail(e),
@@ -411,8 +426,13 @@ pub fn tuya_login_start(user_code: &str) -> AppResult<TuyaLogin> {
 }
 
 /// Check whether the QR code was scanned. `None` until it is; then the
-/// account's colour bulbs are imported and their number returned.
-pub fn tuya_login_poll(state: &AppState, token: &str, user_code: &str) -> AppResult<Option<usize>> {
+/// account's colour bulbs and curtain motors are imported, and how many of
+/// each returned.
+pub fn tuya_login_poll(
+    state: &AppState,
+    token: &str,
+    user_code: &str,
+) -> AppResult<Option<TuyaImport>> {
     let user_code = tuya_cloud::normalize_code(user_code);
     if !tuya_cloud::valid_code(token) || !tuya_cloud::valid_code(&user_code) {
         return Err(AppError::new("invalid_user_code"));
@@ -420,16 +440,22 @@ pub fn tuya_login_poll(state: &AppState, token: &str, user_code: &str) -> AppRes
     let Some(session) = tuya_cloud::poll_login(token, &user_code).map_err(cloud_error)? else {
         return Ok(None);
     };
-    let bulbs = session.bulbs();
+    let devices = session.devices();
     session.end();
-    let bulbs = bulbs.map_err(cloud_error)?;
+    let tuya_cloud::Imported { bulbs, covers } = devices.map_err(cloud_error)?;
 
-    let count = bulbs.len();
+    let count = TuyaImport {
+        bulbs: bulbs.len(),
+        covers: covers.len(),
+    };
     {
         let mut cfg = state.lock_config()?;
         let known = &mut cfg.pairings.tuya;
         known.retain(|k| !bulbs.iter().any(|b| b.id == k.id));
         known.extend(bulbs);
+        let known = &mut cfg.pairings.tuya_covers;
+        known.retain(|k| !covers.iter().any(|c| c.id == k.id));
+        known.extend(covers);
         let before = cfg.bindings.clone();
         secrets::restore_bindings(&mut cfg, &before);
     }
@@ -563,6 +589,32 @@ pub fn restart_effect(shell: &Shell) -> AppResult<EffectStatus> {
     shell.tray_refresh();
     result?;
     Ok(status(shell))
+}
+
+/// Search for curtains, blinds and shutters of every family, and for the
+/// hubs that wait to be paired. `timeout_ms` is clamped to 500..=8000. A
+/// search moves nothing.
+pub fn discover_covers(state: &AppState, timeout_ms: Option<u64>) -> AppResult<covers::Found> {
+    let ms = timeout_ms.unwrap_or(2500).clamp(500, 8000);
+    covers::discover(state, Duration::from_millis(ms))
+}
+
+/// Pair with a curtain hub a search found, with what the user typed for a
+/// family that asks for a token or a key. Fails with `pair_waiting` until
+/// the user has done what the hub asks; the interface retries.
+pub fn pair_cover_hub(state: &AppState, hub: &CoverHub, secret: &str) -> AppResult<()> {
+    covers::pair(state, hub, secret)
+}
+
+/// Move the covers named. The result names those that did not take it.
+pub fn move_covers(state: &AppState, moves: &[(String, CoverCommand)]) -> AppResult<PowerResult> {
+    covers::send(state, moves)
+}
+
+/// Where every cover of the room stands, by id; one that did not answer has
+/// no entry.
+pub fn cover_states(state: &AppState) -> AppResult<BTreeMap<String, CoverState>> {
+    covers::states(state)
 }
 
 /// Turn the lights off in `minutes` (1 to 240), or cancel the timer with

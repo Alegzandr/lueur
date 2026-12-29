@@ -7,6 +7,7 @@
 //! the same for changes made elsewhere: the tray, automatic mode, the sleep
 //! timer, a bulb that dropped. What only one page needs lives in that page.
 
+use crate::covers::Covers;
 use crate::i18n::{self, Lang};
 use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task, Window};
 use lueur_core::config::AppConfig;
@@ -116,6 +117,8 @@ pub struct Lueur {
     pub unverified: Vec<Unverified>,
     /// Unverified devices answered "not mine" this session.
     pub dismissed_devices: Vec<String>,
+    /// Where the curtains and shutters stand.
+    pub covers: Covers,
     pub toasts: Vec<Toast>,
     toast_seq: u64,
     toast_timers: Vec<(u64, Task<()>)>,
@@ -168,6 +171,7 @@ impl Lueur {
                 let alive = this.update(cx, |this, cx| {
                     if !cx.windows().is_empty() {
                         this.refresh_status(cx);
+                        this.poll_covers(cx);
                     }
                 });
                 if alive.is_err() {
@@ -184,6 +188,7 @@ impl Lueur {
             sleep,
             unverified: Vec::new(),
             dismissed_devices: Vec::new(),
+            covers: Covers::default(),
             toasts: Vec::new(),
             toast_seq: 0,
             toast_timers: Vec::new(),
@@ -270,6 +275,15 @@ impl Lueur {
 
     /// Write the config now.
     pub fn save_now(&mut self, cx: &mut Context<Self>) {
+        self.save_then(cx, |_, _| {});
+    }
+
+    /// Write the config now, then do `then` with the shell knowing it.
+    pub fn save_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         self.save = None;
         let config = self.config.clone();
         self.run_then(
@@ -279,6 +293,7 @@ impl Lueur {
                 if let Err(e) = result {
                     this.fail(&e, cx);
                 }
+                then(this, cx);
             },
         );
     }
@@ -398,6 +413,7 @@ impl Lueur {
             if view == View::Share {
                 self.refresh_share(cx);
             }
+            self.poll_covers(cx);
             cx.notify();
         }
     }
@@ -470,6 +486,9 @@ impl Lueur {
                     this.config.natural_scale = config.natural_scale;
                     this.config.modes = config.modes;
                     this.config.pairings = config.pairings;
+                    // Where a search reached them, not their names, which
+                    // an edit may be changing.
+                    lueur_shell::covers::keep_reached(&mut this.config.covers, &config.covers);
                 }
             },
         );

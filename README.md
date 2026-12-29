@@ -7,8 +7,8 @@
 **One app for all your smart bulbs, whatever the brand, with care in every detail.**
 
 Switch them, dim them, pick their white or their colour, play a mood or an
-effect, set a sleep timer, or let them follow what's on screen, from one
-window or the tray.
+effect, set a sleep timer, or let them follow what's on screen, and open or
+close the curtains and shutters, from one window or the tray.
 
 [**Download the latest version**](https://github.com/Alegzandr/lueur/releases/latest)
 
@@ -45,6 +45,12 @@ Film with the TV light on Screen, the kitchen off and the desk on Night
 light, and bring it back in one click; if you never use scenes, fold them
 away. The sleep timer fades everything off
 at night after 15, 30 or 60 minutes, or any number you type.
+
+Daylight is part of a room's light too. Motorised curtains, blinds and
+shutters, from Somfy TaHoma to Shelly, IKEA, PowerView and Motion Blinds,
+sit under the lights: open them, stop them, close them or set how far, one
+by one or all together, and a scene brings them back to where they stood
+([which ones work](#curtains-blinds-and-shutters)).
 
 The small things are taken care of. Lueur corrects every light for the
 colour of your walls. Quit it, and on most bulbs a light playing Rainbow or
@@ -134,6 +140,10 @@ Some bulbs need one thing first:
 | Philips Hue | Press the button on the bridge when Lueur asks. A bridge paired with Lueur 0.11 or older is offered to pair again: its lamps then stream, quick enough for the music. |
 | Nanoleaf | Hold the controller's power button for 5 to 7 seconds when Lueur asks. |
 | Smart Life / Tuya | Use **Smart Life** on the Bulbs page ([see below](#smart-life--tuya-bulbs)). |
+
+Motorised curtains and shutters are found by the same search and listed
+under the bulbs, each with an **Add** button. What some need first is in
+[their table](#curtains-blinds-and-shutters).
 
 ### 3. Place them in the room
 
@@ -233,12 +243,41 @@ In the music show and with Screen it changes colour as often as it can,
 straight to each new colour rather than fading, so it keeps up with the
 others in coarser steps.
 
+### Curtains, blinds and shutters
+
+None of these has been tested on real hardware yet: they are written from
+the makers' documentation and the open projects that drive them.
+
+| Family | Before adding them |
+|---|---|
+| Somfy TaHoma, TaHoma switch, Connexoon | In the TaHoma app, open the page of your box and tap its PIN 7 times to turn on Developer Mode, then *Generate a token* and copy it into Lueur. |
+| Motion Blinds (Brel, Coulisse, Dooya, Bloc Blinds) with a Wi-Fi bridge | In their app, open *About* and tap the screen 5 times: copy the 16-character key into Lueur, dashes included. |
+| Smart Life / Tuya Wi-Fi curtains | Import them with **Smart Life**, [like the bulbs](#smart-life--tuya-bulbs). |
+| IKEA DIRIGERA | Press the action button under the hub when Lueur asks. |
+| Bond Bridge | Unplug it and plug it back in when Lueur asks. |
+| Shelly in cover mode (2PM, Pro 2PM, 2.5) | Nothing. One locked with a password is not listed. |
+| Hunter Douglas and Luxaflex PowerView (with a hub or gateway) | Nothing. |
+
+- A motor only moves when you ask: from its card, from the tray or with a
+  scene. No effect, timer or fullscreen game ever moves one.
+- The slider shows for motors that take a position. The others, such as
+  one-way Somfy RTS motors, open, stop and close, and their card says the
+  position is unknown.
+- Gates, garage doors, awnings, pergolas and windows are never listed, so
+  *Close all* cannot reach them.
+- Curtains are not on the room plan, and **Share** does not send them to
+  another computer.
+- Not supported: the first, square TaHoma box and the Somfy Connectivity
+  Kit, which have no local API, and SwitchBot, Aqara, Netatmo (Bubendorff)
+  and Velux Active, which need a cloud account, Bluetooth or Matter.
+
 ## Everyday use
 
 - **Tray.** On Windows and macOS, closing the window keeps Lueur in the
   tray. Turn off *Keep running when closed* in Settings and closing quits
   instead. The tray menu says what the lights show, starts and stops Screen
-  and the effects and applies a mood, so you never have to leave a game.
+  and the effects, applies a mood and, when the room has some, opens or
+  closes all the curtains, so you never have to leave a game.
   Once an update is installed, it also restarts Lueur into it. Linux has no
   tray yet: there, closing the window quits Lueur.
 - **Sleep timer.** While it runs, Lueur stays in the tray even when closing
@@ -253,6 +292,9 @@ others in coarser steps.
   plays its colour loop for Rainbow. The rest settle on a warm white: the
   screen and the music need Lueur to see and hear, and a Govee light
   takes no loop over the network.
+- **Scenes.** A scene keeps what every light does and where the curtains
+  and shutters stand, and brings both back. Curtains added since, or whose
+  position was not known, are left as they are.
 - **At login.** *Open at login* and *Start hidden in the tray* in Settings
   (on Linux, without a tray, Lueur opens its window); each light picks up
   the effect it was left playing.
@@ -406,10 +448,10 @@ Lueur for that game and ended the recording of the one being played.
 
 ## Privacy
 
-Lueur talks to your bulbs on your local network, and only at private
+Lueur talks to your bulbs and curtains on your local network, and only at private
 addresses. Beyond that it sends exactly two kinds of traffic: the update
 check to GitHub over HTTPS, and Tuya's sign-in while you import Smart Life
-bulbs. That sign-in identifies itself with the app id Home Assistant uses
+bulbs or curtains. That sign-in identifies itself with the app id Home Assistant uses
 with Tuya, as Lueur has none of its own yet.
 
 While it plays an effect, and for a few seconds after a light is set,
@@ -439,7 +481,13 @@ network, by design. Tuya bulbs get commands encrypted with their local
 key, which itself never crosses the network, sent to wherever the bulb
 was last found.
 
-Bulb and bridge credentials never leave the app, nor go into an exported
+For curtains, a TaHoma box and a DIRIGERA hub are held the same way to the
+certificate they showed at pairing. A Bond Bridge only speaks plain HTTP,
+so its token crosses your network unencrypted. The key of a Motion Blinds
+bridge never crosses it: Lueur only sends proof that it has it. Shelly
+relays and PowerView hubs take commands from anyone on the network.
+
+Bulb, bridge and curtain hub credentials never leave the app, nor go into an exported
 configuration. On disk they are encrypted, with a key kept in your system's
 keyring (Credential Manager on Windows, the Keychain on macOS, the Secret
 Service on Linux). Without a keyring, on a Linux session with no Secret
@@ -461,6 +509,8 @@ To remove your settings too, delete the `lueur` folder listed under
 ## Roadmap
 
 - WLED.
+- Testing the curtain and shutter families on real hardware, then Velux
+  (KLF 200) and Lutron.
 - Testing WiZ, LIFX, Govee, Hue and Nanoleaf on real hardware.
 - Optional per-light manual zone override.
 - Multi-monitor spanning and per-zone brightness curves.
