@@ -107,7 +107,8 @@ impl SharePage {
         });
     }
 
-    fn send(&mut self, to: String, cx: &mut Context<Self>) {
+    /// Offer this computer's bulbs and curtains to `to`, which shows `code`.
+    fn send(&mut self, to: String, code: String, cx: &mut Context<Self>) {
         if self.sending.contains(&to) {
             return;
         }
@@ -118,7 +119,7 @@ impl SharePage {
             let id = to.clone();
             l.run_then(
                 cx,
-                move |s| share::send(s, &id),
+                move |s| share::send(s, &id, &code),
                 move |l, result, cx| {
                     let _ = page.update(cx, |p, cx| {
                         p.sending.retain(|x| *x != to);
@@ -251,11 +252,12 @@ impl SharePage {
         }
         let what: SharedString = what.join(" ").into();
 
-        // Keys never travel (nor a Hue bridge's pinned certificate): a new
-        // bulb that needs one says where it gets it here.
+        // Their keys come with them, but from an older Lueur, or when the
+        // sender has none: a new one that needs a pairing here then says so.
+        let shut = |id: &String| !offer.opened.contains(id);
         let new_families: Vec<&str> = bulbs
             .iter()
-            .filter(|b| !known(b))
+            .filter(|b| !known(b) && shut(&b.device_id))
             .map(|b| b.kind.family())
             .collect();
         let needing: Vec<&str> = ["hue", "nanoleaf", "tuya"]
@@ -263,7 +265,7 @@ impl SharePage {
             .filter(|f| new_families.contains(f))
             .map(family_name)
             .collect();
-        let lacking = covers_needing(covers.iter().filter(|c| !known_cover(c)));
+        let lacking = covers_needing(covers.iter().filter(|c| !known_cover(c) && shut(&c.id)));
         let and = t(cx, "share_and");
         let keys: Vec<String> = [("share_keys", needing), ("share_keys_covers", lacking)]
             .into_iter()
@@ -435,6 +437,14 @@ impl SharePage {
                             .child(ui::icon("clock", 14.0, false, theme.text_2))
                             .child(time),
                     )
+                    .when(!s.share.code.is_empty(), |d| {
+                        let code = &s.share.code;
+                        d.child(
+                            div()
+                                .text_center()
+                                .child(fill(&t(cx, "share_code_here"), &[("code", code)])),
+                        )
+                    })
                     .child(breathing(theme, reduce, t(cx, "share_waiting_offer"))),
                 theme,
             )
@@ -513,7 +523,7 @@ impl SharePage {
                 .child(btn(
                     "share-open-bulbs",
                     t(cx, "share_open_devices"),
-                    Look::Plain,
+                    Look::Default,
                     true,
                     false,
                     None,
@@ -559,7 +569,13 @@ impl SharePage {
         // Told by a glyph and words, never by the colour alone.
         let status = match (sending, sent) {
             (true, _) => Some((None, t(cx, "share_sending"), theme.text_2)),
-            (false, None) => None,
+            // Their keys go too: the code tells whose computer this is.
+            (false, None) if v.code.is_empty() => Some((None, t(cx, "share_older"), theme.text_2)),
+            (false, None) => Some((
+                None,
+                fill(&t(cx, "share_code"), &[("code", &v.code)]).into(),
+                theme.text_2,
+            )),
             (false, Some(Sent::Waiting)) => {
                 Some((Some("clock"), t(cx, "share_sent_waiting"), theme.text_2))
             }
@@ -590,7 +606,7 @@ impl SharePage {
         .into();
         let key = |what: &str| ElementId::Name(SharedString::from(format!("{what}-{}", v.id)));
         let page = cx.entity();
-        let to = v.id.clone();
+        let (to, code) = (v.id.clone(), v.code.clone());
         let button = btn(
             key("send"),
             action,
@@ -600,8 +616,8 @@ impl SharePage {
             sending.then(|| spinner(key("send-spin"), 12.0, theme.text_3, cx.reduce_motion())),
             theme,
             move |_, _, cx| {
-                let to = to.clone();
-                page.update(cx, |p, cx| p.send(to, cx));
+                let (to, code) = (to.clone(), code.clone());
+                page.update(cx, |p, cx| p.send(to, code, cx));
             },
         )
         .aria_label(aria);
@@ -783,11 +799,8 @@ fn take_gift(l: &mut Lueur, gift: &Gift, cx: &mut Context<Lueur>) {
             l.inform_with(text, label, place, cx);
         }
         None if merged.covers_added > 0 => {
-            let see = Rc::new(|_: &mut Window, cx: &mut App| {
-                model(cx).update(cx, |l, cx| l.show(View::Covers, cx));
-            });
             let label = l.t("share_open_covers");
-            l.inform_with(text, label, see, cx);
+            l.inform_toward(text, label, View::Covers, cx);
         }
         None => l.inform(text, cx),
     }

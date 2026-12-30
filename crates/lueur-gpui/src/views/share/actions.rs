@@ -17,7 +17,7 @@ fn home() -> PathBuf {
 }
 
 impl Lueur {
-    /// Save the configuration, without its credentials, to a file the user
+    /// Save the configuration, credentials included, to a file the user
     /// picks.
     pub fn export_config(&mut self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_new_path(&home(), Some(service::EXPORT_FILE_NAME));
@@ -52,7 +52,7 @@ impl Lueur {
 
     /// Replace the configuration with one from a file the user picks. The
     /// shell keeps what must stay this computer's (opening at login, the
-    /// pairings).
+    /// pairings, to which the file's are added).
     pub fn import_config(&mut self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,

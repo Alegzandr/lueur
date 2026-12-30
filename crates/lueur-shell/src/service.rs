@@ -16,8 +16,10 @@
 //! * The config export and import write and read only the file the user picks
 //!   in the system's own save and open dialogs, which the front end opens; a
 //!   page or a script never names the path.
-//! * Credentials (Hue, Nanoleaf, Tuya and curtain hub keys) never reach the interface nor an
-//!   exported file: see `secrets.rs`.
+//! * Credentials (Hue, Nanoleaf, Tuya and curtain hub keys) never reach the interface: see
+//!   `secrets.rs`. They leave this computer only in a file the user exports,
+//!   or sealed for the one they send their bulbs and curtains to
+//!   (`share_keys.rs`).
 //! * Every bulb address is a private or link-local IPv4 (`validate_ip`),
 //!   whether it comes from the interface, an imported file or discovery.
 //! * Discovery/connect timeouts are clamped so a malicious reply can't wedge us.
@@ -230,7 +232,7 @@ pub fn save_config(shell: &Shell, mut config: AppConfig) -> AppResult<()> {
 /// running effect (topology changes need a restart, which the window makes
 /// by itself once the room rests) and let the tray grey out what needs a
 /// bulb.
-fn applied(shell: &Shell) -> AppResult<()> {
+pub(crate) fn applied(shell: &Shell) -> AppResult<()> {
     persist_and_go_live(shell)?;
     shell.tray_refresh();
     Ok(())
@@ -248,25 +250,39 @@ pub const EXPORT_FILE_NAME: &str = "lueur-config.json";
 /// A config is a few kilobytes; anything far larger is not one.
 const IMPORT_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Save the configuration to the file the user picked, without the
-/// credentials: the file is safe to share, and on another computer the
-/// bridges are paired again.
+/// Save the configuration to the file the user picked, credentials included:
+/// on another computer nothing has to be paired again. Whoever has the file
+/// can drive what it names, which the window says, and on Unix only its owner
+/// may read it, as the settings themselves.
 pub fn export_config(state: &AppState, path: &Path) -> AppResult<()> {
     let json = {
         let cfg = state.lock_config()?;
-        secrets::redact_config(&cfg)
-            .to_json()
-            .map_err(AppError::internal)?
+        cfg.to_json().map_err(AppError::internal)?
     };
-    std::fs::write(path, json).map_err(|e| AppError::new("export_failed").detail(e))
+    write_private(path, json.as_bytes()).map_err(|e| AppError::new("export_failed").detail(e))
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // One it replaces kept its own permissions. A drive without any (FAT)
+    // refuses, and the file is still wanted there.
+    #[cfg(unix)]
+    let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Replace the configuration with the one in the file the user picked, and
 /// return it (without credentials).
 ///
 /// Whether Lueur opens at login stays this computer's: it mirrors the OS
-/// login item, which an import does not touch. So do its pairings; those an
-/// older export carries are added to them. The photosensitivity protection
+/// login item, which an import does not touch. So do its pairings; those
+/// the file carries are added to them. The photosensitivity protection
 /// and the black-bar trim have no setting, so a file cannot turn them off.
 pub fn import_config(shell: &Shell, path: &Path) -> AppResult<AppConfig> {
     let invalid = |e: &dyn std::fmt::Display| AppError::new("import_invalid").detail(e);
@@ -285,7 +301,7 @@ pub fn import_config(shell: &Shell, path: &Path) -> AppResult<AppConfig> {
         let mut pairings = guard.pairings.clone();
         secrets::merge_pairings(&mut pairings, std::mem::take(&mut config.pairings));
         config.pairings = pairings;
-        // An older export's bindings carry their credentials: kept when no
+        // The file's bindings carry their credentials too: kept when no
         // pairing has one.
         let carried = config.bindings.clone();
         secrets::restore_bindings(&mut config, &carried);
@@ -748,23 +764,45 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(EXPORT_FILE_NAME);
         let here = furnished(&dir.path().join("here"));
+        // Over a file anyone could read.
+        std::fs::write(&file, "old").unwrap();
         export_config(&here, &file).unwrap();
-        let json = std::fs::read_to_string(&file).unwrap();
-        assert!(!json.contains("secret") && !json.contains("c1c1"), "{json}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
 
         let there = Shell::load(dir.path().join("there"));
         let got = import_config(&there, &file).unwrap();
         assert_eq!(got.covers, [shutter(1), curtain()]);
         assert_eq!(got.scenes[0].covers.len(), 2);
-        // Nothing to reach them with there yet, and it says so.
+        // The window's copy has none of the credentials.
+        let shown = serde_json::to_string(&got).unwrap();
+        assert!(!shown.contains("secret"), "{shown}");
+        // Paired there as here, with nothing to do, after a restart too.
+        let paired = here.lock_config().unwrap().pairings.clone();
+        assert_eq!(there.lock_config().unwrap().pairings, paired);
+        let again = Shell::load(dir.path().join("there"));
+        assert_eq!(get_config(&again).unwrap().covers.len(), 2);
+        assert_eq!(again.lock_config().unwrap().pairings, paired);
+    }
+
+    #[test]
+    fn a_file_without_credentials_leaves_the_curtains_to_be_paired() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EXPORT_FILE_NAME);
+        let here = furnished(&dir.path().join("here"));
+        // As the versions before this one wrote it.
+        let bare = get_config(&here).unwrap().to_json().unwrap();
+        std::fs::write(&file, bare).unwrap();
+        let there = Shell::load(dir.path().join("there"));
+        import_config(&there, &file).unwrap();
         let e = move_covers(&there, &[(shutter(1).id, CoverCommand::Open)]);
         assert_eq!(e.err().map(|e| e.code), Some("cover_unlinked"));
         let standing = cover_states(&there).unwrap();
-        assert!(standing.states.is_empty());
         assert_eq!(standing.unlinked, [shutter(1).id, curtain().id]);
-        // And they are there after a restart.
-        let again = Shell::load(dir.path().join("there"));
-        assert_eq!(get_config(&again).unwrap().covers.len(), 2);
     }
 
     #[test]

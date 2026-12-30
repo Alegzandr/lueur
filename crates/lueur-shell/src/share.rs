@@ -3,8 +3,9 @@
 //! The one who receives makes this computer visible for a while; the others
 //! see it in their list and may offer it theirs; it accepts or refuses the
 //! offer as a whole. Only the bulbs and the curtains travel, by name, without
-//! their credentials and without where they stand in the room: the layout stays
-//! each computer's own.
+//! where they stand in the room: the layout stays each computer's own. What
+//! they need to be driven goes with them, sealed for the computer that
+//! receives (`share_keys.rs`), so nothing has to be paired again there.
 //!
 //! Everything goes over the port the instances already talk on
 //! (`peers::PORT`), as small JSON datagrams of their own kind: no other port
@@ -25,19 +26,21 @@
 //! user made this computer visible, from a private or link-local address,
 //! with bulbs and curtains at private or link-local addresses only, at most
 //! [`MAX_BULBS`] and [`MAX_COVERS`] of them, their names cleaned, and whatever credential it
-//! carries blanked again on arrival. The worst a forged offer can do is add
-//! what the user accepted to see, which they can remove. A curtain
-//! whose hub needs a pairing is only ever reached through the pairing made on
-//! this computer, at its address, whatever address the offer gives.
+//! carries outside the seal blanked on arrival. The credentials sealed with it
+//! are only kept for what it holds, at private addresses, once accepted, and
+//! never in place of a pairing made here. The worst a forged offer can do is add
+//! what the user accepted to see, which they can remove.
 
 use crate::Shell;
 use crate::error::{AppError, AppResult};
+use crate::share_keys::{self, KeyPair};
 use crate::state::AppState;
+use crate::{secrets, service};
 use lueur_core::config::AppConfig;
 use lueur_core::cover::{Cover, CoverKind};
-use lueur_core::device::DeviceKind;
 use lueur_core::device::common::is_lan;
 use lueur_core::device::lease::{self, clean_host, clean_text};
+use lueur_core::device::{DeviceKind, Pairings};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Mutex, MutexGuard};
@@ -45,9 +48,12 @@ use std::time::{Duration, Instant};
 
 /// How long a computer stays visible once the user makes it so.
 pub const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
-/// The largest share message read or sent. An offer of [`MAX_BULBS`] bulbs
-/// with ordinary names takes about half of it.
-pub const MAX_DATAGRAM: usize = 32 * 1024;
+/// The largest share message read or sent, under what one datagram can hold.
+/// An offer of [`MAX_BULBS`] bulbs with ordinary names takes about a quarter
+/// of it, and their credentials as much.
+pub const MAX_DATAGRAM: usize = 60 * 1024;
+/// The largest a Lueur from before the credentials reads.
+const MAX_DATAGRAM_BEFORE: usize = 32 * 1024;
 /// The most bulbs one offer may carry.
 pub const MAX_BULBS: usize = 64;
 /// The most curtains one offer may carry. With as many bulbs as it may,
@@ -80,7 +86,8 @@ const OFFER_LIFE: Duration = Duration::from_secs(2 * 60);
 const GIVE_UP: Duration = Duration::from_secs(60);
 
 /// A bulb as it travels: its device, its address and the name of the light
-/// it lights on the sender's side. `kind` never carries a credential.
+/// it lights on the sender's side. `kind` never carries a credential: those
+/// travel apart, sealed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SharedBulb {
     pub device_id: String,
@@ -112,6 +119,9 @@ pub struct Visible {
     pub id: String,
     /// Its computer's name, to show.
     pub host: String,
+    /// The code its own screen shows, to tell it from one that took its
+    /// name. Empty for an older Lueur, which is sent no credentials.
+    pub code: String,
 }
 
 /// What another computer offers this one, waiting for the user's answer.
@@ -122,6 +132,9 @@ pub struct Offer {
     /// The sender's computer name.
     pub host: String,
     pub gift: Gift,
+    /// The ids of the bulbs and curtains whose credentials came along: they
+    /// work here once accepted, with nothing to pair.
+    pub opened: Vec<String>,
 }
 
 /// Where an offer this computer sent stands.
@@ -140,6 +153,8 @@ pub enum Sent {
 pub struct ShareStatus {
     /// This computer's name, as the others see it.
     pub host: String,
+    /// The code the others see beside it, while it is visible.
+    pub code: String,
     /// How long this computer stays visible, if it is.
     pub visible_left: Option<Duration>,
     /// The other computers visible now, by name.
@@ -171,17 +186,26 @@ pub fn to_send(state: &AppState) -> AppResult<Gift> {
     })
 }
 
-/// Offer this computer's bulbs and curtains to the visible instance `to`.
-pub fn send(shell: &Shell, to: &str) -> AppResult<()> {
+/// Offer this computer's bulbs and curtains, with what they need to be
+/// driven, to the visible instance `to`, which showed `code`.
+pub fn send(shell: &Shell, to: &str, code: &str) -> AppResult<()> {
     let gift = to_send(shell)?;
+    let pairings = share_keys::of_gift(shell.lock_config()?.pairings.clone(), &gift);
     let id = uuid::Uuid::new_v4().to_string();
-    shell.share.lock().send(to, gift, id, Instant::now())
+    let mut share = shell.share.lock();
+    share.send(to, code, gift, &pairings, id, Instant::now())
 }
 
 /// Answer the offer `id`. Accepted, what it holds comes back for the window to
-/// add to the room (see the Share page); refused, nothing does.
+/// add to the room (see the Share page), its credentials already among the
+/// pairings here; refused, nothing does.
 pub fn answer(shell: &Shell, id: &str, accept: bool) -> AppResult<Gift> {
-    shell.share.lock().answer(id, accept, Instant::now())
+    let (gift, pairings) = shell.share.lock().answer(id, accept, Instant::now())?;
+    if pairings != Pairings::default() {
+        secrets::merge_pairings(&mut shell.lock_config()?.pairings, pairings);
+        service::applied(shell)?;
+    }
+    Ok(gift)
 }
 
 /// The bulbs of `cfg` as they would travel. A light without a bulb is left
@@ -262,10 +286,10 @@ fn clean_cover(mut c: Cover) -> Option<Cover> {
 
 /// Leave a bulb's family with nothing this computer was granted: no Hue
 /// username or streaming key, no Nanoleaf token, no Tuya key, as
-/// `secrets.rs` blanks them for the window. Every family is named, so one
-/// added later with a credential cannot slip through unseen. The Hue
-/// bridge's pinned certificate goes too: the receiver pairs the bridge
-/// itself, and pins what it sees then, not what it was told.
+/// `secrets.rs` blanks them for the window: this part of an offer is in the
+/// clear. Every family is named, so one added later with a credential cannot
+/// slip through unseen. The Hue bridge's pinned certificate goes too: it
+/// comes sealed, with the username.
 fn blank(kind: &mut DeviceKind) {
     match kind {
         DeviceKind::Yeelight | DeviceKind::Wiz | DeviceKind::Lifx { .. } | DeviceKind::Govee => {}
@@ -331,7 +355,12 @@ struct Packet {
 #[serde(tag = "say", rename_all = "lowercase")]
 enum Say {
     /// This computer takes bulbs now.
-    Visible { host: String },
+    Visible {
+        host: String,
+        /// The public key to seal credentials with (`share_keys.rs`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key: String,
+    },
     /// It no longer does.
     Hidden {},
     /// These bulbs and curtains, for the instance `to`. A version of Lueur
@@ -343,6 +372,9 @@ enum Say {
         bulbs: Vec<SharedBulb>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         covers: Vec<Cover>,
+        /// What they need to be driven, sealed for `to`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keys: String,
     },
     /// What the user of `to`'s offer `gift` said.
     Answer {
@@ -369,7 +401,13 @@ impl Packet {
             return None;
         }
         match &mut p.say {
-            Say::Visible { host } => *host = clean_host(host),
+            Say::Visible { host, key } => {
+                *host = clean_host(host);
+                // One that is no key is as none.
+                if share_keys::code(key).is_empty() {
+                    key.clear();
+                }
+            }
             Say::Hidden {} => {}
             Say::Offer {
                 gift,
@@ -377,6 +415,7 @@ impl Packet {
                 to,
                 bulbs,
                 covers,
+                keys: _,
             } => {
                 if !fits(gift, MAX_ID)
                     || !fits(to, MAX_ID)
@@ -414,6 +453,11 @@ impl Packet {
     }
 }
 
+/// Which offer credentials were sealed for: they open with no other.
+fn seal_context(from: &str, to: &str, gift: &str) -> String {
+    format!("{from}\n{to}\n{gift}")
+}
+
 /// Where a message goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -426,6 +470,7 @@ pub(crate) enum Target {
 struct Peer {
     id: String,
     host: String,
+    key: String,
     addr: SocketAddrV4,
     heard: Instant,
 }
@@ -433,6 +478,8 @@ struct Peer {
 /// An offer waiting here for the user.
 struct Pending {
     offer: Offer,
+    /// The credentials that came with it, not for the window.
+    pairings: Pairings,
     /// The sending instance.
     from: String,
     addr: SocketAddrV4,
@@ -465,6 +512,8 @@ struct Inner {
     me: String,
     host: String,
     visible_until: Option<Instant>,
+    /// Drawn anew each time this computer becomes visible.
+    pair: Option<KeyPair>,
     beaconed: Option<Instant>,
     /// The others still have to hear that this computer is hidden.
     hide: bool,
@@ -485,6 +534,7 @@ impl Inner {
             me,
             host: clean_host(&host),
             visible_until: None,
+            pair: None,
             beaconed: None,
             hide: false,
             peers: Vec::new(),
@@ -506,6 +556,9 @@ impl Inner {
 
     fn set_visible(&mut self, on: bool, now: Instant) {
         if on {
+            if self.visible_until.is_none() {
+                self.pair = KeyPair::new();
+            }
             self.visible_until = Some(now + VISIBLE_FOR);
             // Said at once, rather than at the next beat.
             self.beaconed = None;
@@ -518,9 +571,15 @@ impl Inner {
 
     fn go_hidden(&mut self) {
         if self.visible_until.take().is_some() {
+            self.pair = None;
             self.hide = true;
             self.version += 1;
         }
+    }
+
+    /// This computer's public key, while it is visible.
+    fn public(&self) -> String {
+        self.pair.as_ref().map(KeyPair::public).unwrap_or_default()
     }
 
     fn is_fresh(peer: &Peer, now: Instant) -> bool {
@@ -535,11 +594,13 @@ impl Inner {
             .map(|p| Visible {
                 id: p.id.clone(),
                 host: p.host.clone(),
+                code: share_keys::code(&p.key),
             })
             .collect();
         visible.sort_by(|a, b| a.host.cmp(&b.host).then_with(|| a.id.cmp(&b.id)));
         ShareStatus {
             host: self.host.clone(),
+            code: share_keys::code(&self.public()),
             visible_left: self.visible_until.map(|t| t.saturating_duration_since(now)),
             visible,
             offers: self.offers.iter().map(|o| o.offer.clone()).collect(),
@@ -559,7 +620,7 @@ impl Inner {
             return;
         }
         match p.say {
-            Say::Visible { host } => self.seen(p.id, host, from, now),
+            Say::Visible { host, key } => self.seen(p.id, host, key, from, now),
             Say::Hidden {} => {
                 let before = self.peers.len();
                 self.peers.retain(|x| x.id != p.id);
@@ -573,13 +634,15 @@ impl Inner {
                 to,
                 bulbs,
                 covers,
+                keys,
             } if to == self.me => {
                 let offer = Offer {
                     id: gift,
                     host,
                     gift: Gift { bulbs, covers },
+                    opened: Vec::new(),
                 };
-                self.offered(p.id, offer, from, now);
+                self.offered(p.id, offer, &keys, from, now);
             }
             Say::Answer { gift, to, accepted } if to == self.me => {
                 self.answered(&p.id, &gift, accepted);
@@ -588,10 +651,11 @@ impl Inner {
         }
     }
 
-    fn seen(&mut self, id: String, host: String, addr: SocketAddrV4, now: Instant) {
+    fn seen(&mut self, id: String, host: String, key: String, addr: SocketAddrV4, now: Instant) {
         if let Some(peer) = self.peers.iter_mut().find(|x| x.id == id) {
-            if peer.host != host {
+            if peer.host != host || peer.key != key {
                 peer.host = host;
+                peer.key = key;
                 self.version += 1;
             }
             peer.addr = addr;
@@ -609,6 +673,7 @@ impl Inner {
         self.peers.push(Peer {
             id,
             host,
+            key,
             addr,
             heard: now,
         });
@@ -623,7 +688,14 @@ impl Inner {
         }
     }
 
-    fn offered(&mut self, from: String, offer: Offer, addr: SocketAddrV4, now: Instant) {
+    fn offered(
+        &mut self,
+        from: String,
+        mut offer: Offer,
+        keys: &str,
+        addr: SocketAddrV4,
+        now: Instant,
+    ) {
         let gift = &offer.id;
         // A copy of an offer already decided: the answer may have been lost,
         // so it goes again, even once this computer is hidden.
@@ -653,8 +725,19 @@ impl Inner {
         if self.offers.len() >= MAX_OFFERS {
             return;
         }
+        // Unreadable (sealed for a key drawn since), it is an offer without:
+        // the window says what then has to be paired.
+        let context = seal_context(&from, &self.me, &offer.id);
+        let pairings = self
+            .pair
+            .as_ref()
+            .and_then(|pair| pair.open(keys, &context))
+            .map(|p| share_keys::of_gift(p, &offer.gift))
+            .unwrap_or_default();
+        offer.opened = share_keys::opened(&pairings, &offer.gift);
         self.offers.push(Pending {
             offer,
+            pairings,
             from,
             addr,
             arrived: now,
@@ -698,15 +781,18 @@ impl Inner {
     fn send(
         &mut self,
         to: &str,
+        code: &str,
         Gift { bulbs, covers }: Gift,
+        pairings: &Pairings,
         gift: String,
         now: Instant,
     ) -> AppResult<()> {
-        let Some(addr) = self
+        // Under another code than the one shown, it is another computer.
+        let Some((addr, key)) = self
             .peers
             .iter()
-            .find(|p| p.id == to && Self::is_fresh(p, now))
-            .map(|p| p.addr)
+            .find(|p| p.id == to && Self::is_fresh(p, now) && share_keys::code(&p.key) == code)
+            .map(|p| (p.addr, p.key.clone()))
         else {
             return Err(AppError::new("share_gone"));
         };
@@ -717,6 +803,12 @@ impl Inner {
         if bulbs.len() > MAX_BULBS || covers.len() > MAX_COVERS {
             return Err(too_many());
         }
+        let context = seal_context(&self.me, to, &gift);
+        let keys = if *pairings == Pairings::default() {
+            String::new()
+        } else {
+            share_keys::seal(&key, &context, pairings).unwrap_or_default()
+        };
         let bytes = self
             .packet(Say::Offer {
                 gift: gift.clone(),
@@ -724,9 +816,15 @@ impl Inner {
                 to: to.to_string(),
                 bulbs,
                 covers,
+                keys,
             })
             .encode();
-        if bytes.is_empty() || bytes.len() > MAX_DATAGRAM {
+        let most = if key.is_empty() {
+            MAX_DATAGRAM_BEFORE
+        } else {
+            MAX_DATAGRAM
+        };
+        if bytes.is_empty() || bytes.len() > most {
             return Err(too_many());
         }
         self.sent.retain(|s| s.to != to);
@@ -746,7 +844,7 @@ impl Inner {
         Ok(())
     }
 
-    fn answer(&mut self, gift: &str, accept: bool, now: Instant) -> AppResult<Gift> {
+    fn answer(&mut self, gift: &str, accept: bool, now: Instant) -> AppResult<(Gift, Pairings)> {
         let Some(i) = self.offers.iter().position(|o| o.offer.id == gift) else {
             return Err(AppError::new("share_gone"));
         };
@@ -763,12 +861,12 @@ impl Inner {
         self.queue_answer(p.addr, &p.from, gift, accept);
         self.version += 1;
         if !accept {
-            return Ok(Gift::default());
+            return Ok(Default::default());
         }
         // The bulbs it waited for came: nobody else should send any by
         // surprise. The other offers already here stay to be answered.
         self.go_hidden();
-        Ok(p.offer.gift)
+        Ok((p.offer.gift, p.pairings))
     }
 
     /// Let time pass: visibility, computers, offers and the wait for an
@@ -808,10 +906,10 @@ impl Inner {
                 .is_none_or(|t| now.saturating_duration_since(t) >= lease::HEARTBEAT)
         {
             self.beaconed = Some(now);
-            let host = self.host.clone();
+            let (host, key) = (self.host.clone(), self.public());
             out.push((
                 Target::Broadcast,
-                self.packet(Say::Visible { host }).encode(),
+                self.packet(Say::Visible { host, key }).encode(),
             ));
         }
         for (addr, p) in self.answers.drain(..) {
@@ -999,6 +1097,15 @@ mod tests {
         )
     }
 
+    /// Offer `gift` from `a` to `to` under the code `a` shows, without
+    /// credentials.
+    fn offer(a: &mut Inner, to: &str, gift: Gift, id: String, now: Instant) -> AppResult<()> {
+        let visible = a.status(now).visible;
+        let code = visible.into_iter().find(|v| v.id == to).map(|v| v.code);
+        let code = code.unwrap_or_default();
+        a.send(to, &code, gift, &Pairings::default(), id, now)
+    }
+
     /// Deliver what `from` (at `at`) sends now to `to` (at `to_at`).
     fn relay(
         from: &mut Inner,
@@ -1034,6 +1141,7 @@ mod tests {
                 to: to.into(),
                 bulbs,
                 covers,
+                keys: String::new(),
             },
         }
         .encode()
@@ -1044,6 +1152,7 @@ mod tests {
         let says = [
             Say::Visible {
                 host: "Salon".into(),
+                key: KeyPair::new().unwrap().public(),
             },
             Say::Hidden {},
             Say::Offer {
@@ -1052,6 +1161,7 @@ mod tests {
                 to: "b".into(),
                 bulbs: vec![bulb(1), bulb(2)],
                 covers: covers(),
+                keys: "sealed".into(),
             },
             Say::Answer {
                 gift: "g".into(),
@@ -1076,6 +1186,7 @@ mod tests {
             id: "a".into(),
             say: Say::Visible {
                 host: "Salon".into(),
+                key: String::new(),
             },
         };
         assert!(Announce::decode(&p.encode()).is_none());
@@ -1269,10 +1380,11 @@ mod tests {
             seen.visible,
             vec![Visible {
                 id: "b".into(),
-                host: "PC-B".into()
+                host: "PC-B".into(),
+                code: share_keys::code(&b.public()),
             }]
         );
-        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
+        offer(&mut a, "b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         assert_eq!(a.status(t0).sent, vec![("b".into(), Sent::Waiting)]);
         relay(&mut a, addr(1), &mut b, addr(2), t0);
         let offer = b.status(t0).offers[0].clone();
@@ -1284,7 +1396,7 @@ mod tests {
         assert_eq!(b.offers.len(), 1);
         // Accepted: the bulbs come back, and b hides.
         let got = b.answer(&offer.id, true, t0 + ms(1100)).unwrap();
-        assert_eq!(got, bulbs(vec![bulb(1)]));
+        assert_eq!(got, (bulbs(vec![bulb(1)]), Pairings::default()));
         assert_eq!(b.status(t0).visible_left, None);
         relay(&mut b, addr(2), &mut a, addr(1), t0 + ms(1100));
         let st = a.status(t0 + ms(1100));
@@ -1302,10 +1414,10 @@ mod tests {
         let (mut a, mut b) = pair();
         b.set_visible(true, t0);
         relay(&mut b, addr(2), &mut a, addr(1), t0);
-        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
+        offer(&mut a, "b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         relay(&mut a, addr(1), &mut b, addr(2), t0);
         let id = b.offers[0].offer.id.clone();
-        assert!(b.answer(&id, false, t0).unwrap().is_empty());
+        assert!(b.answer(&id, false, t0).unwrap().0.is_empty());
         // The answer is lost.
         let _ = b.outgoing(t0);
         relay(&mut a, addr(1), &mut b, addr(2), t0 + ms(1000));
@@ -1322,7 +1434,7 @@ mod tests {
         let (mut a, mut b) = pair();
         b.set_visible(true, t0);
         relay(&mut b, addr(2), &mut a, addr(1), t0);
-        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
+        offer(&mut a, "b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         let v = a.version;
         a.tick(t0 + GIVE_UP);
         assert!(a.version > v);
@@ -1334,13 +1446,13 @@ mod tests {
         );
         // Sending to a computer no longer heard fails at once.
         assert_eq!(
-            a.send("b", bulbs(vec![bulb(1)]), "g2".into(), t0 + GIVE_UP)
+            offer(&mut a, "b", bulbs(vec![bulb(1)]), "g2".into(), t0 + GIVE_UP)
                 .unwrap_err()
                 .code,
             "share_gone"
         );
         assert_eq!(
-            a.send("nobody", bulbs(vec![bulb(1)]), "g3".into(), t0)
+            offer(&mut a, "nobody", bulbs(vec![bulb(1)]), "g3".into(), t0)
                 .unwrap_err()
                 .code,
             "share_gone"
@@ -1417,6 +1529,7 @@ mod tests {
                 id: format!("p{i}"),
                 say: Say::Visible {
                     host: String::new(),
+                    key: String::new(),
                 },
             };
             b.hear(&p.encode(), addr(1), t0);
@@ -1546,12 +1659,12 @@ mod tests {
             bulbs: Vec::new(),
             covers: covers(),
         };
-        a.send("b", gift.clone(), "g1".into(), t0).unwrap();
+        offer(&mut a, "b", gift.clone(), "g1".into(), t0).unwrap();
         relay(&mut a, addr(1), &mut b, addr(2), t0);
         let id = b.offers[0].offer.id.clone();
-        assert_eq!(b.answer(&id, true, t0).unwrap(), gift);
+        assert_eq!(b.answer(&id, true, t0).unwrap().0, gift);
         assert_eq!(
-            a.send("b", Gift::default(), "g2".into(), t0)
+            offer(&mut a, "b", Gift::default(), "g2".into(), t0)
                 .unwrap_err()
                 .code,
             "share_no_bulbs"
@@ -1626,5 +1739,210 @@ mod tests {
         let new = full_offer_bytes("a", "b", "g", vec![bulb(1)], covers());
         let OldSay::Offer { bulbs } = serde_json::from_slice::<OldPacket>(&new).unwrap().say;
         assert_eq!(bulbs, vec![bulb(1)]);
+    }
+
+    /// A room with a Hue lamp, a Smart Life lamp and a TaHoma shutter, and
+    /// everything this computer is paired with, more than the room uses.
+    fn furnished() -> (Gift, Pairings) {
+        use lueur_core::cover::{CoverHub, Family};
+        use lueur_core::device::{HueBridge, NanoleafPairing, TuyaDevice};
+        let mut hue = bulb(1);
+        hue.device_id = "hue:b1:3".into();
+        hue.ip = "192.168.1.2".into();
+        hue.kind = DeviceKind::Hue {
+            username: String::new(),
+            light: "3".into(),
+            cert: String::new(),
+            clientkey: String::new(),
+        };
+        let mut tuya = bulb(2);
+        tuya.device_id = "tuya:t1".into();
+        tuya.kind = DeviceKind::Tuya {
+            key: String::new(),
+            version: "3.3".into(),
+            dps: Default::default(),
+        };
+        let url = "io://2001-1234-5678/1";
+        let shutter = cover(
+            &format!("somfy:{url}"),
+            "somfy:2001-1234-5678",
+            CoverKind::Somfy { url: url.into() },
+        );
+        let bridge = |id: &str| HueBridge {
+            id: id.into(),
+            ip: "192.168.1.2".into(),
+            username: format!("hue-secret-{id}"),
+            cert: "c1".repeat(32),
+            clientkey: "hue-secret-key".into(),
+        };
+        let pairings = Pairings {
+            hue: vec![bridge("b1"), bridge("other")],
+            nanoleaf: vec![NanoleafPairing {
+                id: "other".into(),
+                ip: "192.168.1.3".into(),
+                token: "nano-secret".into(),
+            }],
+            tuya: vec![TuyaDevice {
+                id: "t1".into(),
+                name: "Lampe".into(),
+                key: "tuya-secret".into(),
+                product: String::new(),
+                dps: Default::default(),
+            }],
+            covers: vec![CoverHub {
+                family: Family::Somfy,
+                id: "somfy:2001-1234-5678".into(),
+                name: "TaHoma".into(),
+                ip: "192.168.1.40".into(),
+                port: 8443,
+                credential: "somfy-secret".into(),
+                cert: "c1".repeat(32),
+            }],
+            tuya_covers: Vec::new(),
+        };
+        let gift = Gift {
+            bulbs: vec![hue, tuya, bulb(3)],
+            covers: vec![shutter],
+        };
+        (gift, pairings)
+    }
+
+    /// `b` made visible and seen by `a`, with the code `a` shows for it.
+    fn met(t0: Instant) -> (Inner, Inner, String) {
+        let (mut a, mut b) = pair();
+        b.set_visible(true, t0);
+        relay(&mut b, addr(2), &mut a, addr(1), t0);
+        let code = a.status(t0).visible[0].code.clone();
+        assert_eq!(code, b.status(t0).code, "both screens show the same");
+        assert_eq!(code.len(), 9);
+        (a, b, code)
+    }
+
+    #[test]
+    fn credentials_go_sealed_with_what_they_open_and_nothing_else() {
+        let t0 = Instant::now();
+        let (mut a, mut b, code) = met(t0);
+        let (gift, all) = furnished();
+        let sent = share_keys::of_gift(all, &gift);
+        assert_eq!(sent.hue.len(), 1);
+        assert!(sent.nanoleaf.is_empty());
+        a.send("b", &code, gift.clone(), &sent, "g1".into(), t0)
+            .unwrap();
+        for (_, bytes) in a.outgoing(t0) {
+            let wire = String::from_utf8_lossy(&bytes);
+            assert!(!wire.contains("secret") && !wire.contains("c1c1"), "{wire}");
+            b.hear(&bytes, addr(1), t0);
+        }
+        let offer = b.status(t0).offers.remove(0);
+        // The window is told what works, never with what.
+        assert!(!format!("{offer:?}").contains("secret"));
+        let ids = ["hue:b1:3", "tuya:t1", "somfy:io://2001-1234-5678/1"];
+        assert!(ids.iter().all(|id| offer.opened.iter().any(|o| o == id)));
+        assert_eq!(b.answer("g1", true, t0).unwrap(), (gift, sent));
+    }
+
+    #[test]
+    fn a_refused_offer_leaves_no_credential() {
+        let t0 = Instant::now();
+        let (mut a, mut b, code) = met(t0);
+        let (gift, all) = furnished();
+        a.send("b", &code, gift, &all, "g1".into(), t0).unwrap();
+        relay(&mut a, addr(1), &mut b, addr(2), t0);
+        assert_eq!(b.answer("g1", false, t0).unwrap(), Default::default());
+        assert!(b.offers.is_empty());
+    }
+
+    #[test]
+    fn another_computer_under_the_same_name_gets_nothing() {
+        let t0 = Instant::now();
+        let (mut a, _, code) = met(t0);
+        // Same instance id, same name, its own key: another code shows, and
+        // what was about to go to the first one does not go to it.
+        let mut fake = Inner::new("b".into(), "PC-B".into());
+        fake.set_visible(true, t0);
+        relay(&mut fake, addr(66), &mut a, addr(1), t0);
+        assert_ne!(a.status(t0).visible[0].code, code);
+        let (gift, all) = furnished();
+        let e = a.send("b", &code, gift, &all, "g1".into(), t0);
+        assert_eq!(e.err().map(|e| e.code), Some("share_gone"));
+        assert!(a.outgoing(t0).is_empty());
+    }
+
+    #[test]
+    fn a_new_code_each_time_a_computer_becomes_visible() {
+        let t0 = Instant::now();
+        let (_, mut b, code) = met(t0);
+        // Asked for longer, it stays the same: the other may be reading it.
+        b.set_visible(true, t0);
+        assert_eq!(b.status(t0).code, code);
+        b.set_visible(false, t0);
+        assert_eq!(b.status(t0).code, "");
+        b.set_visible(true, t0);
+        assert_ne!(b.status(t0).code, code);
+    }
+
+    /// An older Lueur beats without a key: it is offered the rest.
+    #[test]
+    fn an_older_lueur_is_sent_no_credential() {
+        let t0 = Instant::now();
+        let (mut a, _) = pair();
+        a.hear(
+            br#"{"share":1,"id":"b","say":"visible","host":"PC-B"}"#,
+            addr(2),
+            t0,
+        );
+        assert_eq!(a.status(t0).visible[0].code, "");
+        let (gift, all) = furnished();
+        a.send("b", "", gift, &all, "g1".into(), t0).unwrap();
+        let (_, bytes) = a.outgoing(t0).remove(0);
+        let wire = String::from_utf8(bytes).unwrap();
+        assert!(!wire.contains("secret") && !wire.contains("keys"), "{wire}");
+    }
+
+    /// What a forged offer carries is held to what it offers, on the network.
+    #[test]
+    fn credentials_not_fit_to_keep_are_left_out() {
+        let (gift, all) = furnished();
+        let mut away = all.clone();
+        away.covers[0].ip = "8.8.8.8".into();
+        away.hue[0].ip = "8.8.8.8".into();
+        away.tuya[0].key = "k".repeat(5000);
+        assert_eq!(share_keys::of_gift(away, &gift), Pairings::default());
+        let mut empty = all;
+        empty.covers[0].credential.clear();
+        empty.hue[0].cert = "not a pin".into();
+        let kept = share_keys::of_gift(empty, &gift);
+        assert!(kept.covers.is_empty() && kept.hue.is_empty());
+        assert_eq!(kept.tuya.len(), 1);
+    }
+
+    /// The whole way, between two computers: what is accepted is paired, and
+    /// what was paired there before is left as it was.
+    #[test]
+    fn an_accepted_offer_is_paired_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::load(dir.path().join("there"));
+        let now = Instant::now();
+        let (gift, all) = furnished();
+        let mut mine = all.tuya.clone();
+        mine[0].key = "mine".into();
+        shell.lock_config().unwrap().pairings.tuya = mine.clone();
+        let mut a = Inner::new("a".into(), "PC-A".into());
+        set_visible(&shell, true).unwrap();
+        for (_, bytes) in shell.share.outgoing() {
+            a.hear(&bytes, addr(2), now);
+        }
+        let to = a.status(now).visible.remove(0);
+        a.send(&to.id, &to.code, gift.clone(), &all, "g1".into(), now)
+            .unwrap();
+        for (_, bytes) in a.outgoing(now) {
+            shell.share.hear(&bytes, addr(1));
+        }
+        assert_eq!(answer(&shell, "g1", true).unwrap(), gift);
+        let again = Shell::load(dir.path().join("there"));
+        let kept = again.lock_config().unwrap().pairings.clone();
+        assert_eq!(kept.covers, all.covers);
+        assert_eq!(kept.hue, all.hue[..1]);
+        assert_eq!(kept.tuya, mine);
     }
 }

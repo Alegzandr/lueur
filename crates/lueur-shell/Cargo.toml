@@ -29,6 +29,9 @@ getrandom = "0.4.3"
 hmac = "0.13.0"
 md-5 = "0.11.0"
 sha2 = "0.11.1"
+# The key two computers agree on when one sends the other its bulbs and
+# curtains with their credentials (src/share_keys.rs).
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 uuid = { version = "1.29.0", features = ["v4"] }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 # The key that seals the credentials on disk (src/vault.rs), in the OS's own

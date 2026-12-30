@@ -3,9 +3,9 @@
 //! What bridges and Smart Life granted (Hue usernames, Nanoleaf tokens, Tuya
 //! local keys) is all anyone needs to drive the bulbs, and the interface
 //! never needs it: it gets copies with every credential blanked, and what it
-//! sends back has them filled in again from the pairings. An exported config
-//! leaves them out too, so a file shared for help shares no keys; on another
-//! computer the bridges are paired and Smart Life imported again.
+//! sends back has them filled in again from the pairings. They leave this
+//! computer only when the user sends what they open: in an exported
+//! configuration, or sealed for another computer (`share_keys.rs`).
 
 use lueur_core::config::{AppConfig, DeviceBinding};
 use lueur_core::device::{DeviceKind, DiscoveredDevice, Pairings, hue, nanoleaf, tuya};
@@ -26,7 +26,7 @@ fn blank(kind: &mut DeviceKind) {
     }
 }
 
-/// The config as the interface (or an export) may see it.
+/// The config as the interface may see it.
 pub fn redact_config(cfg: &AppConfig) -> AppConfig {
     let mut cfg = cfg.clone();
     cfg.pairings = Pairings::default();
@@ -243,8 +243,8 @@ fn move_pairings(pairings: &mut Pairings, found: &[DiscoveredDevice]) -> bool {
     changed
 }
 
-/// Add what `imported` was granted to `pairings`, for exports made before
-/// credentials were left out of them. Entries without a credential are
+/// Add what `imported` was granted to `pairings`: those of an exported file, or
+/// of an offer the user accepted. Entries without a credential are
 /// skipped, and so is any device this computer is already paired with: a
 /// file, which anyone can write, never replaces a pairing made here, nor the
 /// certificate pinned with it.
@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn old_exports_bring_their_pairings() {
+    fn what_is_imported_brings_its_pairings() {
         let mut here = Pairings::default();
         let mut imported = pairings();
         imported.hue.push(HueBridge {

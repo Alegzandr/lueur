@@ -96,6 +96,8 @@ pub struct Toast {
     /// The untranslated technical cause, shown on request.
     pub detail: Option<SharedString>,
     pub action: Option<(SharedString, ToastAction)>,
+    /// The page its button opens: once there, there is nothing left to say.
+    pub leads: Option<View>,
     /// How many times the same message came, when more than once.
     pub count: usize,
 }
@@ -330,6 +332,24 @@ impl Lueur {
         self.toast(false, text.into(), None, Some((label, action)), cx);
     }
 
+    /// [`Lueur::inform`] with a button that opens `view`. It goes by itself
+    /// once that page shows, however the user got there.
+    pub fn inform_toward(
+        &mut self,
+        text: impl Into<SharedString>,
+        label: SharedString,
+        view: View,
+        cx: &mut Context<Self>,
+    ) {
+        let open: ToastAction = Rc::new(move |_, cx| {
+            model(cx).update(cx, |l, cx| l.show(view, cx));
+        });
+        self.inform_with(text, label, open, cx);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.leads = Some(view);
+        }
+    }
+
     /// Errors stay until closed; information goes by itself. The same
     /// message again counts up on the toast showing. Past the limit the
     /// oldest information goes first; information never pushes out an error.
@@ -375,6 +395,7 @@ impl Lueur {
             text,
             detail,
             action,
+            leads: None,
             count: 1,
         });
         if !error {
@@ -417,6 +438,7 @@ impl Lueur {
     pub fn show(&mut self, view: View, cx: &mut Context<Self>) {
         if self.view != view {
             self.view = view;
+            self.toasts.retain(|t| t.leads != Some(view));
             // Computers come and go on the network: the Share page opens
             // on what is there now.
             if view == View::Share {
@@ -462,11 +484,8 @@ impl Lueur {
                 if announce {
                     for (host, n) in news {
                         let text = offer_title(this.lang(), &host, n);
-                        let see = Rc::new(|_: &mut Window, cx: &mut App| {
-                            model(cx).update(cx, |l, cx| l.show(View::Share, cx));
-                        });
                         let label = this.t("share_see");
-                        this.inform_with(text, label, see, cx);
+                        this.inform_toward(text, label, View::Share, cx);
                     }
                 }
             },

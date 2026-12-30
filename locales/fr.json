@@ -454,11 +454,14 @@
     "offers_badge": "Offres en attente",
     "share_see": "Voir",
     "share_offer_title": "{host} vous envoie {what}",
-    "share_intro": "Envoyez vos ampoules et vos rideaux à un autre ordinateur où Lueur est ouvert, sur ce réseau.",
+    "share_intro": "Envoyez vos ampoules et vos rideaux, prêts à l'emploi, à un autre ordinateur où Lueur est ouvert, sur ce réseau.",
     "share_receive": "Recevoir",
     "share_visible": "Visible sur le réseau",
     "share_visible_off": "Activez Visible pour recevoir des ampoules et des rideaux : les autres ordinateurs où Lueur est ouvert sur ce réseau verront celui-ci sous le nom « {host} » pendant {minutes} minutes.",
     "share_visible_on": "Visible sous le nom « {host} »",
+    "share_code": "Code {code}",
+    "share_code_here": "Code {code} : le même doit s'afficher sur l'autre ordinateur.",
+    "share_older": "Version plus ancienne de Lueur : les clés ne seront pas envoyées",
     "share_send": "Envoyer",
     "share_looking": "Recherche sur le réseau…",
     "share_empty_title": "Aucun autre ordinateur visible",
@@ -489,8 +492,8 @@
     "share_hidden_title": "Cet ordinateur n'est pas visible",
     "share_waiting_offer": "En attente d'une offre…",
     "share_empty_how": "Sur l'autre ordinateur, ouvrez Lueur, allez dans Partage et activez Visible.",
-    "share_export_tip": "Enregistre toute la configuration dans un fichier, pièce et rideaux compris, sans mot de passe ni clé.",
-    "share_import_tip": "Remplace cette configuration par celle d'un fichier."
+    "share_export_tip": "Enregistre toute la configuration dans un fichier, clés et jetons compris : qui a ce fichier peut piloter vos appareils sur votre réseau. Ne le donnez qu'à une personne de confiance.",
+    "share_import_tip": "Remplace cette configuration par celle d'un fichier. Les appairages déjà faits ici sont gardés."
   },
   "counts": {
     "n_found": [

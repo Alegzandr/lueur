@@ -63,7 +63,9 @@ CI runs all of the checks above; a change is done when they pass.
   doors, awnings and windows are never listed.
 - **Privacy.** Bulbs and curtain hubs are reached only at private addresses. The only outside
   traffic is the update check and the Smart Life sign-in. Credentials stay
-  out of the UI and out of exported configurations (`crates/lueur-shell/src/secrets.rs`).
+  out of the UI (`crates/lueur-shell/src/secrets.rs`) and leave the computer only when the
+  user sends them: sealed for one computer with Share
+  (`crates/lueur-shell/src/share_keys.rs`), or in a configuration file they export.
 - **Two languages.** Every user-facing string goes in `locales/en.json` and
   `locales/fr.json`, under the same key, with the same standing. Brand
   names don't translate.

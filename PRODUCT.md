@@ -91,7 +91,9 @@ Several things together, the first one leading:
 - Undo for removing a light and undo/redo on the room plan; a change to the
   room while effects play restarts them on it once it rests, with nothing to
   confirm.
-- Configuration export/import holds no password or key.
+- Sharing and configuration export carry the keys, so nothing is paired
+  twice: sealed for the receiving computer in Share, in the clear in the
+  file, which the window says.
 - Hue, WiZ, LIFX, Govee and Nanoleaf are supported but not yet tested on
   hardware; only Yeelight Color and Smart Life / Tuya (v3.3) are tested.
 - Roadmap, not shipped: WLED, per-light manual zone override, multi-monitor

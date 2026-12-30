@@ -276,10 +276,11 @@ the makers' documentation and the open projects that drive them.
   position is unknown.
 - Gates, garage doors, awnings, pergolas and windows are never listed, so
   *Close all* cannot reach them.
-- Curtains are in the room's list, not on its plan. **Share** sends them to another computer
-  with the bulbs, and the configuration file holds them. A curtain that came
-  that way and whose hub needs a pairing says *Not linked to this computer
-  yet* until the hub is paired there, or Smart Life signed in to.
+- Curtains are in the room's list, not on its plan. **Share** sends them to
+  another computer with the bulbs, and the configuration file holds them,
+  with their tokens and keys: they move there at once. One that came without
+  (from a file or a Lueur older than this) says *Not linked to this computer
+  yet* until its hub is paired there, or Smart Life signed in to.
 - Not supported: the first, square TaHoma box and the Somfy Connectivity
   Kit, which have no local API, and SwitchBot, Aqara, Netatmo (Bubendorff)
   and Velux Active, which need a cloud account, Bluetooth or Matter.
@@ -368,16 +369,18 @@ the makers' documentation and the open projects that drive them.
   plan and takes the new name and details; a new one is added to the room,
   to place on the plan. A curtain it already has only takes the new name.
   Only the bulbs and the curtains travel, with their names: each computer
-  keeps its own room. Keys never travel: Philips Hue and Nanoleaf
-  bulbs light up there once paired on that computer, and Smart Life bulbs
-  once signed in to Smart Life, both on the **Devices** page.
-  Curtains whose hub needs a pairing move there once it is paired, on the
-  same page. A computer with an older Lueur takes the bulbs only.
+  keeps its own room. What they need to be driven goes with them (the Hue
+  key, the TaHoma token, the Smart Life keys), so they work there at once,
+  with nothing to pair again. It is encrypted for the computer you picked:
+  both screens show the same code, so check it if others share your network.
+  A computer with an older Lueur gets no key and has to pair, on the
+  **Devices** page. A pairing it already has is never replaced.
 - **Backup.** **Share → By file** exports your setup to a file and imports
   it back, to keep a copy or move to another computer. The file holds the
-  whole configuration, room and curtains included, but no password or key,
-  so it is safe to share; on another computer, pair the bridges and hubs and import
-  Smart Life again. An import keeps the pairings already made on this computer.
+  whole configuration, room, curtains and keys included, so nothing has to be
+  paired again on the other computer. The file is not encrypted: whoever has
+  it can control your devices from your network, so only give it to someone
+  you trust. An import keeps the pairings already made on this computer.
 
 ## How the room mapping works
 
@@ -503,8 +506,9 @@ so its token crosses your network unencrypted. The key of a Motion Blinds
 bridge never crosses it: Lueur only sends proof that it has it. Shelly
 relays and PowerView hubs take commands from anyone on the network.
 
-Bulb, bridge and curtain hub credentials never leave the app, nor go into an exported
-configuration. On disk they are encrypted, with a key kept in your system's
+Bulb, bridge and curtain hub credentials leave this computer only when you send
+them: with your bulbs and curtains, encrypted for the computer you picked in
+**Share**, or in a configuration file you export, which is not encrypted. On disk they are encrypted, with a key kept in your system's
 keyring (Credential Manager on Windows, the Keychain on macOS, the Secret
 Service on Linux). Without a keyring, on a Linux session with no Secret
 Service for instance, they stay unencrypted in the settings file, which only

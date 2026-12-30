@@ -416,8 +416,11 @@ DEVELOPMENT.md):
   `device::approach`, never on the id alone. The credential goes to the
   address it was granted at, or over TLS to a pinned certificate; anything
   else is listed unpaired and kept in `identity.rs` for the user to confirm.
-- **Kept from the interface and from exports**: `blank()` and `restore()`
-  in `crates/lueur-shell/src/secrets.rs`.
+- **Kept from the interface**: `blank()` and `restore()` in
+  `crates/lueur-shell/src/secrets.rs`.
+- **Sent with the device**: `of_gift()` in
+  `crates/lueur-shell/src/share_keys.rs` says which pairings go with what
+  the user sends to another computer, and what makes one fit to keep.
 - **Sealed on disk**: `credential_mut()`, `holds_credentials()` and `fill()`
   in `crates/lueur-shell/src/vault.rs`.
 - **Never in a log**: mask it in the hand-written `Debug` impls in

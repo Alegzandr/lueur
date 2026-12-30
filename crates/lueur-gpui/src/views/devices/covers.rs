@@ -9,19 +9,18 @@
 use super::controls::{Look, btn, disclosure, group_head, note, spinner};
 use crate::covers::{family_name, name_or_number};
 use crate::i18n::{error_text, fill, t};
-use crate::state::{Lueur, View, model};
+use crate::state::{Lueur, View};
 use crate::theme::{Theme, size};
 use crate::ui::{self, InputEvent, TextInput};
 use crate::views::covers::cover_mark;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Role,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use lueur_core::cover::{Cover, CoverHub, Family, Pairing};
 use lueur_shell::error::AppError;
 use lueur_shell::service;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How long a hub waits for its button to be pressed.
@@ -263,11 +262,8 @@ impl CoverDevices {
                 many => fill(&l.t("covers_added"), &[("n", &many.len().to_string())]),
             };
             l.add_covers(covers, cx);
-            let open = Rc::new(|_: &mut Window, cx: &mut App| {
-                model(cx).update(cx, |l, cx| l.show(View::Room, cx));
-            });
             let label = l.t("share_open_room");
-            l.inform_with(text, label, open, cx);
+            l.inform_toward(text, label, View::Room, cx);
         });
         cx.notify();
     }

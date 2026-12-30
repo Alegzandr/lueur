@@ -33,6 +33,7 @@ pub mod runner;
 pub mod secrets;
 pub mod service;
 pub mod share;
+mod share_keys;
 pub mod sleep;
 pub mod state;
 pub mod tray_model;

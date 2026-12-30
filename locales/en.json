@@ -454,11 +454,14 @@
     "offers_badge": "Offers waiting",
     "share_see": "See",
     "share_offer_title": "{host} sends you {what}",
-    "share_intro": "Send your bulbs and curtains to another computer running Lueur on this network.",
+    "share_intro": "Send your bulbs and curtains, ready to use, to another computer where Lueur is open, on this network.",
     "share_receive": "Receive",
     "share_visible": "Visible on the network",
     "share_visible_off": "Turn on Visible to receive bulbs and curtains: the other computers running Lueur on this network will see this one as “{host}” for {minutes} minutes.",
     "share_visible_on": "Visible as “{host}”",
+    "share_code": "Code {code}",
+    "share_code_here": "Code {code}: the other computer must show the same one.",
+    "share_older": "Older version of Lueur: the keys will not be sent",
     "share_send": "Send",
     "share_looking": "Looking on the network…",
     "share_empty_title": "No other computer is visible",
@@ -489,8 +492,8 @@
     "share_hidden_title": "This computer is not visible",
     "share_waiting_offer": "Waiting for an offer…",
     "share_empty_how": "On the other computer, open Lueur, go to Share and turn on Visible.",
-    "share_export_tip": "Save the whole configuration to a file, room and curtains included, without passwords or keys.",
-    "share_import_tip": "Replace this configuration with the one in a file."
+    "share_export_tip": "Saves the whole configuration to a file, keys and tokens included: whoever has this file can control your devices on your network. Only give it to someone you trust.",
+    "share_import_tip": "Replaces this configuration with the one in a file. Pairings already made here are kept."
   },
   "counts": {
     "n_found": [

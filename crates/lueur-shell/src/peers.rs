@@ -114,7 +114,32 @@ fn bind() -> io::Result<UdpSocket> {
     })?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(POLL))?;
+    #[cfg(target_os = "macos")]
+    allow_large(&socket);
     Ok(socket)
+}
+
+/// macOS refuses to send a datagram over 9 KiB until the send buffer is made
+/// larger, and an offer of many bulbs with their credentials is.
+#[cfg(target_os = "macos")]
+fn allow_large(socket: &UdpSocket) {
+    use std::os::fd::AsRawFd;
+    let size = share::MAX_DATAGRAM as libc::c_int;
+    // SAFETY: the descriptor is the socket's, open for the call, and the
+    // value is a c_int of the length given.
+    let done = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            (&raw const size).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if done != 0 {
+        let e = io::Error::last_os_error();
+        log::warn!("cannot send large offers to other computers: {e}");
+    }
 }
 
 fn send(socket: &UdpSocket, targets: &[Ipv4Addr], bytes: &[u8]) {

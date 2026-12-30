@@ -378,17 +378,18 @@ fn toast_view(
                     let done = lueur.clone();
                     d.child(
                         div().flex().child(
-                            ui::pressable(("toast-action", id), theme)
-                                .role(Role::Button)
-                                .aria_label(label.clone())
-                                .text_size(px(size::T_SM))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text)
-                                .child(label)
-                                .on_click(move |_, window, cx| {
+                            // A button like the others, so it reads as one.
+                            ui::button(
+                                ("toast-action", id),
+                                label,
+                                false,
+                                theme,
+                                move |_, window, cx| {
                                     run(window, cx);
                                     done.update(cx, |l, cx| l.dismiss(id, cx));
-                                }),
+                                },
+                            )
+                            .mt(px(size::S1)),
                         ),
                     )
                 }),

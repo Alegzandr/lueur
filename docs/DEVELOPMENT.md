@@ -53,10 +53,11 @@ lueur/
 │   ├─ update.rs          Updates from GitHub releases, checked as the Tauri updater checks them
 │   ├─ service.rs         The commands a window calls, validated
 │   ├─ tray_model.rs      What the tray menu shows and what its items do
-│   ├─ secrets.rs         Credentials kept from the UI and from exports
+│   ├─ secrets.rs         Credentials kept from the UI
 │   ├─ identity.rs        Paired bridges heard where nothing vouches for them
 │   ├─ peers.rs           Talks with other computers running Lueur (LAN)
 │   ├─ share.rs           Sends one's bulbs to another computer (Share page)
+│   ├─ share_keys.rs      Their credentials, sealed for that computer
 │   ├─ vault.rs           Credentials sealed on disk, the key in the OS keyring
 │   ├─ autostart.rs       Launch at login, the same entry the Tauri plugin wrote
 │   ├─ error.rs           Errors sent as codes the UI words in its language
@@ -362,17 +363,23 @@ would show both streams at once. Two things keep them apart.
   and `hidden` once when it stops (or quits); the others list it until
   then, or 3.5 s after its last beat. An `offer` (a random `gift` id, the
   sender's name, at most 64 bulbs: device id, address, port, model, the
-  light's name and family, never a credential or anything of the room)
+  light's name and family, and the curtains, but nothing of the room)
   goes to the address the receiver beats from, again every second until an
   `answer` comes back or 60 s pass. The receiver only takes it while
   visible, for its own instance id, from a private address, with every bulb
   at a private address; it cleans the names, blanks credentials again and
   keeps it 2 min for the user. It answers every copy of an offer already
   decided, so a lost answer is sent again, and hides once it accepts. The
-  window adds the accepted bulbs to its config; Hue, Nanoleaf and Smart
-  Life bulbs need pairing or importing on the receiver before they light.
-  Nothing is authenticated here either: a forged offer only shows bulbs the
-  user may refuse.
+  window adds the accepted bulbs to its config.
+  Their credentials go in the offer's `keys`, sealed (`share_keys.rs`): a
+  visible computer draws an X25519 pair and beats the public half as `key`;
+  the sender draws one per offer, and both derive an AES-256-GCM key from
+  them. Only the pairings of what is sent go, and the receiver adds them to
+  its own on acceptance, never in place of one it has. Nothing else is
+  authenticated: a forged offer only shows bulbs the user may refuse, and a
+  computer beating under another's name shows another code, eight characters
+  drawn from its public key that both screens display. An older Lueur beats
+  no `key` and is sent no credential.
 - **Eviction** (`yeelight/connection.rs`). A reconnecting Yeelight first
   asks the bulb whether it is in music mode (`get_prop music_on`, asked
   again for most of a second, so a channel this instance just closed is not

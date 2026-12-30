@@ -2,8 +2,8 @@
 //!
 //! A bulb this computer already drives keeps its light where it stands on the
 //! plan: only its name and what it is reached by are brought up to date, and
-//! the keys this computer holds for it stay, since the offer never carries
-//! any. A bulb it does not have yet gets a new light, where new lights go.
+//! the keys this computer holds for it stay: those that came with the offer
+//! are the shell's, which gives them to the bulbs that lack one. A bulb it does not have yet gets a new light, where new lights go.
 //! Kept apart from the page so it can be tested without a window.
 
 use crate::views::devices::actions::{MAX_LIGHT_NAME, fresh_positions, new_light};
