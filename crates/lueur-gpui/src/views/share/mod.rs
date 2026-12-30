@@ -615,9 +615,15 @@ impl SharePage {
         let key = |what: &str| ElementId::Name(SharedString::from(format!("{what}-{}", v.id)));
         let page = cx.entity();
         let (to, code) = (v.id.clone(), v.code.clone());
+        // One word, so the computer's name and what became of the offer keep
+        // the row: what is sent is in the tip, and told to screen readers.
+        let short = match sent {
+            None | Some(Sent::Waiting) => t(cx, "share_send"),
+            _ => t(cx, "share_send_again"),
+        };
         let button = btn(
             key("send"),
-            action,
+            short,
             Look::Default,
             false,
             disabled,
@@ -628,7 +634,8 @@ impl SharePage {
                 page.update(cx, |p, cx| p.send(to, code, cx));
             },
         )
-        .aria_label(aria);
+        .aria_label(aria)
+        .tooltip(ui::tip(action));
         let said: SharedString = match &status {
             Some((_, words, _)) => format!("{}: {words}", v.host).into(),
             None => SharedString::default(),
@@ -660,13 +667,19 @@ impl SharePage {
                             .role(Role::Status)
                             .aria_label(said)
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap(px(size::S1))
                             .text_size(px(size::T_SM))
                             .when_some(status, |d, (glyph, words, color)| {
                                 d.text_color(color)
-                                    .children(glyph.map(|g| ui::icon(g, 12.0, false, color)))
-                                    .child(words)
+                                    .children(glyph.map(|g| {
+                                        // Level with the first line, if the words take two.
+                                        div()
+                                            .pt(px(4.0))
+                                            .flex_none()
+                                            .child(ui::icon(g, 12.0, false, color))
+                                    }))
+                                    .child(div().flex_1().min_w_0().child(words))
                             }),
                     ),
             )
@@ -1012,6 +1025,9 @@ impl Render for SharePage {
                             .flex()
                             .flex_col()
                             .gap(px(size::S1))
+                            // In a narrow window the sentence wraps at the
+                            // page's edge.
+                            .max_w_full()
                             .child(ui::page_title("page-title", t(cx, "nav_share"), &theme))
                             .child(
                                 div()

@@ -364,7 +364,7 @@ the makers' documentation and the open projects that drive them.
 - **Sending your bulbs and curtains to another computer.** On the computer that
   receives, open **Share** and turn on *Visible*: for ten minutes the other
   computers running Lueur on the network see it by its name. On yours, open
-  **Share**, and next to that name press *Send my bulbs and curtains*. The other
+  **Share**, and next to that name press *Send*. The other
   computer shows who sends what, by name and brand, and adds it all or
   refuses it in one go. A bulb it already has keeps its place on its
   plan and takes the new name and details; a new one is added to the room,
