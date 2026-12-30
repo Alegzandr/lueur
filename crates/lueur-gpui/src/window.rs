@@ -254,13 +254,11 @@ impl MainWindow {
                 .px(px(size::S3))
                 .flex()
                 .items_center()
-                .gap(px(size::S2))
                 .rounded_full()
                 .bg(theme.active_soft)
                 .text_size(px(size::T_SM))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.active_text)
-                .child(div().size(px(7.0)).rounded_full().bg(theme.glow))
                 .child(label)
                 .on_click(|_, _, cx| crate::app::restart_into_update(cx))
                 .into_any_element(),

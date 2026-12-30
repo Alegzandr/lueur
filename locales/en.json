@@ -196,7 +196,7 @@
     "moved": "{name}: X {x}, Y {y}.",
     "moved_zone": "{name}: X {x}, Y {y}, zone {letter}, {zone}.",
     "update_ready": "Version {version} is installed. Restart Lueur to apply it.",
-    "update_restart": "Restart",
+    "update_restart": "Restart to update",
     "splash_checking": "Checking for updates…",
     "splash_downloading": "Downloading update…",
     "splash_downloading_percent": "Downloading update, {percent}%",

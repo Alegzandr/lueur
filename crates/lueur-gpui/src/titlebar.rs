@@ -100,7 +100,17 @@ pub fn bar(extra: impl IntoElement, theme: &Theme, window: &Window) -> impl Into
         .items_center()
         .justify_end()
         .window_control_area(WindowControlArea::Drag)
-        .child(div().flex().items_center().pr(px(8.0)).child(extra))
+        .child(
+            // Occluded, as the caption buttons are: over the strip alone,
+            // Windows takes the press for a drag of the window, and the
+            // button never sees its click.
+            div()
+                .flex()
+                .items_center()
+                .mr(px(8.0))
+                .occlude()
+                .child(extra),
+        )
         .child(
             div()
                 .h_full()
