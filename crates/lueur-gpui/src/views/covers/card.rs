@@ -1,7 +1,8 @@
-//! One curtain or shutter of the room: a card that draws how far it is open,
-//! says it in words, and opens, stops and closes it, with a slider where the
-//! motor takes a position. A star brings it back to its favourite position,
-//! and a pin makes the one it is at the favourite.
+//! One curtain or shutter of the room: a card that draws it as a window, its
+//! shutter as far down as the real one. Where the motor takes a position the
+//! shutter is pulled there; beside it, three buttons open, stop and close.
+//! Under them, a star brings it back to its favourite position, and a pin
+//! makes the one it is at the favourite.
 
 use super::{CoversPage, key};
 use crate::covers::{Doing, Favorite, doing_text, family_name};
@@ -40,7 +41,12 @@ pub(crate) fn cover_mark(opening: Option<u8>, theme: &Theme) -> Div {
     }
 }
 
-/// Open, stop and close, for the cover `id` called `name`.
+/// The height of the window drawn on a card.
+const SHADE: f32 = 216.0;
+
+/// Open, stop and close, for the cover `id` called `name`: one piece as
+/// high as the window beside it, open at the top and close at the bottom, where
+/// they send the shutter.
 fn cover_buttons(
     lueur: &gpui::Entity<crate::state::Lueur>,
     id: &str,
@@ -57,20 +63,40 @@ fn cover_buttons(
         let what = t(cx, what);
         let label = fill(&t(cx, "labelled"), &[("name", name), ("what", &what)]);
         let (lueur, id) = (lueur.clone(), id.to_string());
-        icon_btn(
-            gpui::ElementId::Name(format!("cover-{glyph}-{id}").into()),
-            glyph,
-            label.into(),
-            what,
-            Look::Plain,
-            theme,
-            move |_, _, cx| {
+        let id_of = gpui::ElementId::Name(format!("cover-{glyph}-{id}").into());
+        let wash = ui::hover_wash(ui::wash_id(&id_of), theme.surface_hover, size::R_MD);
+        ui::pressable(id_of, theme)
+            .role(Role::Button)
+            .aria_label(label)
+            .tooltip(ui::tip(what))
+            .flex_1()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(size::R_MD))
+            .active(|s| s.bg(theme.surface_pressed))
+            .child(wash)
+            .child(ui::icon(glyph, 20.0, false, theme.text))
+            .on_click(move |_, _, cx| {
                 let moves = vec![(id.clone(), command)];
                 lueur.update(cx, |l, cx| l.move_covers(moves, cx));
-            },
-        )
+            })
     });
-    div().flex().flex_none().gap(px(2.0)).children(buttons)
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(48.0))
+        .h(px(SHADE))
+        .p(px(3.0))
+        .gap(px(2.0))
+        .rounded(px(size::R_MD + 3.0))
+        .border_1()
+        .border_color(theme.line)
+        .bg(theme.surface_2)
+        .shadow(ui::lit_edge(theme))
+        .children(buttons)
 }
 
 impl CoversPage {
@@ -86,118 +112,147 @@ impl CoversPage {
         let state = l.covers.doing(&cover.id);
         let doing = doing_text(lang, state);
         let opening = l.covers.opening(&cover.id);
+        let favorite = l.covers.favorite(cover).and_then(Favorite::position);
         let family = cover.kind.family();
         let linked = state != Doing::Unlinked;
         let name: SharedString = cover.name.clone().into();
-        // No slider while nobody knows where it stands: it would claim a
+        // Not pulled while nobody knows where it stands: it would claim a
         // place. The buttons are enough to find out.
-        let slider = opening
-            .filter(|_| cover.positionable && linked)
-            .map(|opening| {
+        let shade = match opening {
+            Some(opening) if cover.positionable && linked => {
                 let (lueur, id) = (self.lueur.clone(), cover.id.clone());
                 let what = t(cx, "cover_opening");
                 let label = fill(&t(cx, "labelled"), &[("name", &name), ("what", &what)]);
-                ui::slider(
+                ui::shade_slider(
                     key("cover-slider", &cover.id),
                     label.into(),
-                    f32::from(opening),
-                    (0.0, 100.0, 5.0),
-                    move |v, _, cx| {
-                        let to = v.round().clamp(0.0, 100.0) as u8;
+                    pct(lang, f32::from(opening) / 100.0).into(),
+                    opening,
+                    favorite,
+                    SHADE,
+                    move |to, _, cx| {
                         lueur.update(cx, |l, cx| l.slide_cover(id.clone(), to, cx));
                     },
+                    theme,
+                    window,
+                    cx,
                 )
-                .format(move |v| pct(lang, v / 100.0))
-                .render(theme, window, cx)
                 .into_any_element()
-            });
+            }
+            // Not linked, it says so where its shutter would be.
+            _ if !linked => ui::shade(&key("cover-shade", &cover.id), None, None, SHADE, theme)
+                .flex_col()
+                .gap(px(size::S3))
+                .px(px(size::S4))
+                .text_center()
+                .child(note(doing.clone(), theme).text_color(theme.text_2))
+                .into_any_element(),
+            _ => div()
+                .p(px(2.0))
+                .child(ui::shade(
+                    &key("cover-shade", &cover.id),
+                    opening,
+                    favorite.filter(|_| opening.is_some()),
+                    SHADE,
+                    theme,
+                ))
+                .into_any_element(),
+        };
         // One that came from another computer, or from a file, waits for its
         // pairing here, which the Devices page takes care of.
-        let controls = if linked {
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(2.0))
-                .child(cover_buttons(&self.lueur, &cover.id, &name, theme, cx))
-                // Its place is kept, so the buttons line up from card to card.
-                .child(
-                    div()
-                        .size(px(28.0))
-                        .flex_none()
-                        .children(self.favorite_button(cover, theme, cx)),
-                )
-                .into_any_element()
-        } else {
-            let tuya = family == Family::Tuya;
-            btn(
-                key("cover-link", &cover.id),
-                t(cx, if tuya { "tuya_open" } else { "pair" }),
-                Look::Default,
-                true,
-                false,
-                None,
-                theme,
-                cx.listener(move |this, _, _, cx| this.link(tuya, cx)),
-            )
-            .into_any_element()
-        };
-        // The favourite is set from where the cover stands, beside the
-        // slider that brought it there.
-        let slider = slider.map(|slider| {
+        let foot = if linked {
             div()
                 .flex()
                 .items_center()
                 .gap(px(size::S2))
-                .child(div().flex_1().min_w_0().child(slider))
+                // Kept without a favourite, so the cards of a row line up.
+                .min_h(px(28.0))
                 .child(
                     div()
-                        .size(px(28.0))
-                        .flex_none()
-                        .children(self.keep_button(cover, theme, cx)),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(size::T_MD))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child(self.standing(cover, doing.clone(), cx)),
                 )
-        });
+                .children(self.favorite_button(cover, theme, cx))
+                .children(self.keep_button(cover, theme, cx))
+        } else {
+            let tuya = family == Family::Tuya;
+            div().flex().min_h(px(28.0)).child(btn(
+                key("cover-link", &cover.id),
+                t(cx, if tuya { "tuya_open" } else { "pair" }),
+                Look::Default,
+                false,
+                false,
+                None,
+                theme,
+                cx.listener(move |this, _, _, cx| this.link(tuya, cx)),
+            ))
+        };
+        let head = div().flex().items_start().gap(px(size::S3)).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(size::T_LG))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .truncate()
+                        .child(name.clone()),
+                )
+                .child(
+                    note(family_name(family), theme)
+                        .text_color(theme.text_2)
+                        .truncate(),
+                ),
+        );
         ui::card(theme)
             .id(key("cover", &cover.id))
             .role(Role::Group)
-            .aria_label(name.clone())
-            .aria_description(doing.clone())
-            .justify_center()
-            .gap(px(size::S2))
+            .aria_label(name)
+            .aria_description(doing)
+            .gap(px(size::S3))
             .min_w_0()
-            .min_h(px(64.0))
-            .py(px(size::S2))
-            .pl(px(size::S4))
-            .pr(px(size::S3))
+            .p(px(size::S4))
+            .child(head)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(size::S3))
-                    .child(cover_mark(opening, theme))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(size::T_MD))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text)
-                                    .truncate()
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                note(format!("{doing}, {}", family_name(family)), theme)
-                                    .text_color(theme.text_2)
-                                    .truncate(),
-                            ),
-                    )
-                    .child(controls),
+                    .child(div().flex_1().min_w_0().child(shade))
+                    .when(linked, |d| {
+                        d.child(cover_buttons(
+                            &self.lueur,
+                            &cover.id,
+                            &cover.name,
+                            theme,
+                            cx,
+                        ))
+                    }),
             )
-            .children(slider)
+            .child(foot)
             .into_any_element()
+    }
+
+    /// Where the cover stands, in words, with where it is going when it was
+    /// sent to a place.
+    fn standing(&self, cover: &Cover, doing: SharedString, cx: &Context<Self>) -> SharedString {
+        let l = self.lueur.read(cx);
+        match l.covers.doing(&cover.id) {
+            Doing::Moving(Some(to)) => fill(
+                &t(cx, "cover_moving_to"),
+                &[("n", &pct(l.lang(), f32::from(to) / 100.0))],
+            )
+            .into(),
+            _ => doing,
+        }
     }
 
     /// The star, for a cover that has a favourite position.
@@ -228,15 +283,18 @@ impl CoversPage {
         );
         let (lueur, id) = (self.lueur.clone(), cover.id.clone());
         Some(
-            icon_btn(
+            btn(
                 key("cover-favorite", &cover.id),
-                "star",
-                label.into(),
-                what,
-                Look::Plain,
+                t(cx, "cover_favorite"),
+                Look::Default,
+                false,
+                false,
+                Some(ui::icon("star", 14.0, false, theme.text).into_any_element()),
                 theme,
                 move |_, _, cx| lueur.update(cx, |l, cx| l.favorite_cover(&id, cx)),
             )
+            .aria_label(label)
+            .tooltip(ui::tip(what))
             .into_any_element(),
         )
     }

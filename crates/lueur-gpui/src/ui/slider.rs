@@ -5,23 +5,23 @@
 use crate::theme::{Theme, size};
 use crate::ui::{icon, pressable};
 use gpui::{
-    AccessibleAction, App, Bounds, ElementId, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Role, SharedString, Window, canvas, div, prelude::*, px,
+    AccessibleAction, App, Bounds, Div, ElementId, FontWeight, IntoElement, KeyDownEvent,
+    MouseButton, Pixels, Role, SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use std::rc::Rc;
 
-type OnChange = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+pub(super) type OnChange = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 /// What is being dragged: the slider's id, so a drag only moves its own.
 #[derive(Clone)]
-struct Dragged(ElementId);
+pub(super) struct Dragged(pub(super) ElementId);
 
 /// The track's place on screen, from the last frame, for a click on it.
 #[derive(Default)]
-struct Track(Option<Bounds<Pixels>>);
+pub(super) struct Track(pub(super) Option<Bounds<Pixels>>);
 
 /// `v` on the track, on a step.
-fn snap_to(v: f32, min: f32, max: f32, step: f32) -> f32 {
+pub(super) fn snap_to(v: f32, min: f32, max: f32, step: f32) -> f32 {
     let v = v.clamp(min, max);
     if step > 0.0 {
         let n = ((v - min) / step).round();
@@ -29,6 +29,55 @@ fn snap_to(v: f32, min: f32, max: f32, step: f32) -> f32 {
     } else {
         v
     }
+}
+
+/// What makes `control` a slider to the keyboard and to a screen reader: its
+/// role, its value as `shown`, the arrow keys (Shift for bigger steps), Page
+/// up and down, Home and End.
+pub(super) fn steer(
+    control: Stateful<Div>,
+    label: SharedString,
+    shown: SharedString,
+    value: f32,
+    (min, max, step): (f32, f32, f32),
+    change: OnChange,
+) -> Stateful<Div> {
+    let snap = move |v: f32| snap_to(v, min, max, step);
+    let keys = change.clone();
+    let (more, less) = (change.clone(), change);
+    control
+        .role(Role::Slider)
+        .aria_label(label)
+        .aria_numeric_value(value as f64)
+        .aria_min_numeric_value(min as f64)
+        .aria_max_numeric_value(max as f64)
+        .aria_numeric_value_step(step as f64)
+        .aria_value(shown)
+        .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+            more(snap(value + step), window, cx)
+        })
+        .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+            less(snap(value - step), window, cx)
+        })
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            let big = (max - min) / 10.0;
+            let by = if e.keystroke.modifiers.shift {
+                big.max(step)
+            } else {
+                step
+            };
+            let to = match e.keystroke.key.as_str() {
+                "right" | "up" => value + by,
+                "left" | "down" => value - by,
+                "pageup" => value + big,
+                "pagedown" => value - big,
+                "home" => min,
+                "end" => max,
+                _ => return,
+            };
+            cx.stop_propagation();
+            keys(snap(to), window, cx);
+        })
 }
 
 pub struct Slider {
@@ -212,74 +261,34 @@ impl Slider {
                 })
         };
 
-        let keys = {
-            let change = change.clone();
-            let snap = snap.clone();
-            move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                let big = (max - min) / 10.0;
-                let by = if e.keystroke.modifiers.shift {
-                    big.max(step)
-                } else {
-                    step
-                };
-                let to = match e.keystroke.key.as_str() {
-                    "right" | "up" => value + by,
-                    "left" | "down" => value - by,
-                    "pageup" => value + big,
-                    "pagedown" => value - big,
-                    "home" => min,
-                    "end" => max,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                change(snap(to), window, cx);
-            }
-        };
-        let increment = {
-            let change = change.clone();
-            let snap = snap.clone();
-            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
-                change(snap(value + step), window, cx)
-            }
-        };
-        let decrement = {
-            let change = change.clone();
-            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
-                change(snap(value - step), window, cx)
-            }
-        };
-
         let shown = SharedString::from(format(value));
-        let control = pressable(id.clone(), theme)
-            .role(Role::Slider)
-            .aria_label(label.clone())
-            .aria_numeric_value(value as f64)
-            .aria_min_numeric_value(min as f64)
-            .aria_max_numeric_value(max as f64)
-            .aria_numeric_value_step(step as f64)
-            .aria_value(shown.clone())
-            .on_a11y_action(AccessibleAction::Increment, increment)
-            .on_a11y_action(AccessibleAction::Decrement, decrement)
-            .on_key_down(keys)
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .p(px(2.0))
-            .rounded(px(size::R_SM))
-            .cursor_default()
-            .child(bar)
-            .when_some(ends, |d, (low, high)| {
-                d.child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(size::T_XS))
-                        .text_color(theme.text_3)
-                        .child(low)
-                        .child(high),
-                )
-            });
+        let control = steer(
+            pressable(id.clone(), theme),
+            label.clone(),
+            shown.clone(),
+            value,
+            (min, max, step),
+            Rc::new(change),
+        )
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(px(size::R_SM))
+        .cursor_default()
+        .child(bar)
+        .when_some(ends, |d, (low, high)| {
+            d.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(px(size::T_XS))
+                    .text_color(theme.text_3)
+                    .child(low)
+                    .child(high),
+            )
+        });
 
         // The value and the reset mark stand on the track's line, not on
         // the middle of the track and the words under its ends.

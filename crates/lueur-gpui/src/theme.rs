@@ -90,6 +90,16 @@ pub struct Theme {
     pub highlight: Hsla,
     /// The navigation column, frosted over the room's light.
     pub sidebar_material: Hsla,
+    /// The daylight behind a curtain drawn as a window, from the top of the
+    /// sky to the horizon: it is light, so it may be warm.
+    pub sky_high: Hsla,
+    pub sky_mid: Hsla,
+    pub sky_low: Hsla,
+    /// A slat of the shutter in front of it, from its lit edge to its shaded
+    /// one, and the gap under it.
+    pub slat_high: Hsla,
+    pub slat_low: Hsla,
+    pub slat_gap: Hsla,
 }
 
 impl Theme {
@@ -126,6 +136,12 @@ impl Theme {
             ink_pressed: grey(0.84, 1.0),
             highlight: grey(1.0, 0.07),
             sidebar_material: warm(0.18, 0.78),
+            sky_high: oklch(0.52, 0.075, 252.0, 1.0),
+            sky_mid: oklch(0.72, 0.05, 15.0, 1.0),
+            sky_low: oklch(0.87, 0.085, 75.0, 1.0),
+            slat_high: warm(0.5, 1.0),
+            slat_low: warm(0.38, 1.0),
+            slat_gap: warm(0.24, 1.0),
         }
     }
 }

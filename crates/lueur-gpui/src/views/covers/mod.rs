@@ -16,8 +16,19 @@ use gpui::{
 };
 use lueur_core::cover::{Cover, CoverCommand};
 
-/// The narrowest window that shows the curtains two by two.
-const TWO_COLUMNS: f32 = 1100.0;
+/// The narrowest windows that show the curtains two by two, and three by
+/// three.
+const TWO_COLUMNS: f32 = 760.0;
+const THREE_COLUMNS: f32 = 1060.0;
+
+/// How many cards stand side by side in a window `width` wide.
+fn columns(width: f32) -> u16 {
+    match width {
+        w if w >= THREE_COLUMNS => 3,
+        w if w >= TWO_COLUMNS => 2,
+        _ => 1,
+    }
+}
 
 pub struct CoversPage {
     lueur: Entity<Lueur>,
@@ -134,10 +145,10 @@ impl Render for CoversPage {
                 .iter()
                 .map(|c| self.card(c, &theme, window, cx))
                 .collect();
-            let wide = own.len() > 1 && window.viewport_size().width >= px(TWO_COLUMNS);
+            let columns = columns(f32::from(window.viewport_size().width));
             div()
                 .grid()
-                .grid_cols(if wide { 2 } else { 1 })
+                .grid_cols(columns)
                 .gap(px(size::S3))
                 .children(cards)
                 .into_any_element()

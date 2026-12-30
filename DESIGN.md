@@ -23,6 +23,12 @@ colors:
   focus: "oklch(0.8 0.14 72)"
   ok: "oklch(0.76 0.13 150)"
   danger: "oklch(0.72 0.16 27)"
+  sky-high: "oklch(0.52 0.075 252)"
+  sky-mid: "oklch(0.72 0.05 15)"
+  sky-low: "oklch(0.87 0.085 75)"
+  slat-high: "oklch(0.5 0.006 75)"
+  slat-low: "oklch(0.38 0.006 75)"
+  slat-gap: "oklch(0.24 0.006 75)"
   zone-left: "oklch(0.64 0.13 252)"
   zone-center: "oklch(0.74 0.12 175)"
   zone-right: "oklch(0.87 0.13 80)"
@@ -406,6 +412,14 @@ edge) that slides under the words to the choice taken, in 220 ms. Labels
 4px track filled with `text-2` up to the value, `line` beyond; an 18px
 round white thumb with the small shadow. The value stands on the track's
 line, at its right. Focus draws the amber ring around the control.
+
+A curtain is a slider too, drawn as what it moves (`ui/shade.rs`): a window
+of daylight (`sky-high`, `sky-mid`, `sky-low`) and a shutter of slats
+(`slat-high` to `slat-low`) pulled by the rail at its foot, which slides to
+its place in 220 ms. The warm horizon is light, as amber is, and only shows
+as far as the curtain lets it in. Beside it, open, stop and close are one
+raised piece as high as the window. A dashed frame without daylight says
+that nobody knows where the curtain is.
 
 The warmth and the hue are sliders whose track is the gradient they choose
 along (`gradient_slider` in `views/lighting/controls.rs`). GPUI has no

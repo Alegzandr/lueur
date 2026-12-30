@@ -260,10 +260,11 @@ the makers' documentation and the open projects that drive them.
 
 - They are added on the **Devices** page, then listed on the **Room** page,
   where each is renamed and removed. They are moved from the **Curtains**
-  page: one card each, and *Open all*, *Stop all*, *Close
-  all* and *All to favourite* above them.
-- Each can have a favourite position: bring it there with the slider, press
-  the pin to keep it, and the star brings it back. With TaHoma the favourite
+  page, where each is drawn as a window: pull its shutter up or down to where
+  you want it, or press open, stop or close beside it. *Open all*, *Stop all*, *Close
+  all* and *All to favourite* stand above them.
+- Each can have a favourite position: bring it there, press the pin to
+  keep it, and *Favourite* brings it back. A star marks its level. With TaHoma the favourite
   is the *My* position of the motor itself: Lueur reads it, goes to it and,
   on two-way motors, sets it, so the wall remote goes there too. Bond shades
   with a *Preset* and Motion Blinds motors with a third limit go to theirs,
@@ -271,7 +272,7 @@ the makers' documentation and the open projects that drive them.
   exports and shares it with the curtain.
 - A motor only moves when you ask: from its card, from the tray or with a
   scene. No effect, timer or fullscreen game ever moves one.
-- The slider shows for motors that take a position. The others, such as
+- The shutter is pulled for motors that take a position. The others, such as
   one-way Somfy RTS motors, open, stop and close, and their card says the
   position is unknown.
 - Gates, garage doors, awnings, pergolas and windows are never listed, so

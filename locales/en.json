@@ -246,6 +246,8 @@
     "cover_closed": "Closed",
     "cover_at": "{n} open",
     "cover_moving": "Moving…",
+    "cover_favorite": "Favourite",
+    "cover_moving_to": "Going to {n}…",
     "cover_silent": "Not answering",
     "cover_unsaid": "Position unknown",
     "cover_opening": "Opening",

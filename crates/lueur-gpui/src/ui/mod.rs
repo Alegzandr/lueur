@@ -6,12 +6,14 @@ pub mod choice;
 pub mod input;
 pub mod motion;
 pub mod scroll;
+pub mod shade;
 pub mod slider;
 pub mod wash;
 
 pub use choice::{choice, segmented, select};
 pub use input::{InputEvent, TextInput};
 pub use scroll::{SmoothScroll, SmoothScrollY};
+pub use shade::{shade, shade_slider};
 pub use slider::slider;
 pub use wash::hover_wash;
 
