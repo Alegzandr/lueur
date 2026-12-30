@@ -123,6 +123,11 @@ impl Covers {
             .or(own)
     }
 
+    /// Those this computer has no pairing or key for.
+    pub fn unlinked(&self) -> &[String] {
+        &self.unlinked
+    }
+
     /// Whether the motor of `id` takes its favourite from here.
     pub fn keeps_its_own(&self, id: &str) -> bool {
         self.states

@@ -462,6 +462,7 @@
     "share_code": "Code {code}",
     "share_code_here": "Code {code}: the other computer must show the same one.",
     "share_older": "Older version of Lueur: the keys will not be sent",
+    "share_keys_come": "The keys come along: once accepted, nothing to pair here, even for what is here already.",
     "share_send": "Send",
     "share_looking": "Looking on the network…",
     "share_empty_title": "No other computer is visible",

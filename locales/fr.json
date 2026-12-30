@@ -462,6 +462,7 @@
     "share_code": "Code {code}",
     "share_code_here": "Code {code} : le même doit s'afficher sur l'autre ordinateur.",
     "share_older": "Version plus ancienne de Lueur : les clés ne seront pas envoyées",
+    "share_keys_come": "Les clés arrivent avec : une fois l'offre acceptée, rien à appairer ici, même pour ce qui y est déjà.",
     "share_send": "Envoyer",
     "share_looking": "Recherche sur le réseau…",
     "share_empty_title": "Aucun autre ordinateur visible",

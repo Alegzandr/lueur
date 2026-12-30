@@ -88,6 +88,13 @@ impl DevicesPage {
             if lueur.read(cx).view == View::Devices && !this.has_scanned && !this.scanning {
                 this.scan(SEARCH_MS, false, cx);
             }
+            if lueur.read(cx).search_asked {
+                lueur.update(cx, |l, _| l.search_asked = false);
+                cx.spawn(async move |this, cx| {
+                    scan(&this, cx, SEARCH_MS, true, true).await;
+                })
+                .detach();
+            }
             this.note_unverified(cx);
         });
         let covers = cx.new(CoverDevices::new);

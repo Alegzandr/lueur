@@ -374,7 +374,8 @@ the makers' documentation and the open projects that drive them.
   with nothing to pair again. It is encrypted for the computer you picked:
   both screens show the same code, so check it if others share your network.
   A computer with an older Lueur gets no key and has to pair, on the
-  **Devices** page. A pairing it already has is never replaced.
+  **Devices** page. A pairing it already has is kept, unless its curtain hub
+  now refuses it.
 - **Backup.** **Share → By file** exports your setup to a file and imports
   it back, to keep a copy or move to another computer. The file holds the
   whole configuration, room, curtains and keys included, so nothing has to be

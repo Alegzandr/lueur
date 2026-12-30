@@ -129,6 +129,9 @@ pub struct Lueur {
     /// Another page asked for the Smart Life sign-in, which the Devices page
     /// opens as it shows.
     pub tuya_asked: bool,
+    /// Bulbs or their keys came from elsewhere: the Devices page looks at the
+    /// network again.
+    pub search_asked: bool,
     pub toasts: Vec<Toast>,
     toast_seq: u64,
     toast_timers: Vec<(u64, Task<()>)>,
@@ -200,6 +203,7 @@ impl Lueur {
             dismissed_devices: Vec::new(),
             covers: Covers::default(),
             tuya_asked: false,
+            search_asked: false,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_timers: Vec::new(),

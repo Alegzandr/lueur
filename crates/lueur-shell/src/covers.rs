@@ -233,6 +233,39 @@ pub fn pair(state: &AppState, found: &CoverHub, secret: &str) -> AppResult<()> {
     state.persist()
 }
 
+/// Forget the pairings here whose hub now refuses them, among those `offered`
+/// brings another credential for: a token revoked or mistyped would keep the
+/// one that works out. A pairing its hub still takes stays, as does one whose
+/// hub is off, or shows another certificate than it was paired with.
+pub fn forget_refused(state: &AppState, offered: &[CoverHub]) -> AppResult<()> {
+    let mine: Vec<CoverHub> = {
+        let cfg = state.lock_config()?;
+        let paired = cfg.pairings.covers.iter();
+        paired
+            .filter(|h| {
+                offered.iter().any(|o| {
+                    o.id == h.id && !o.credential.is_empty() && o.credential != h.credential
+                })
+            })
+            .cloned()
+            .collect()
+    };
+    // Asked with the lock free: a hub can take seconds to answer.
+    let refused: Vec<CoverHub> = mine
+        .into_iter()
+        .filter(|h| {
+            cover::read(h).is_err_and(|e| {
+                e.kind() == io::ErrorKind::PermissionDenied && !is_cert_mismatch(&e)
+            })
+        })
+        .collect();
+    if !refused.is_empty() {
+        let mut cfg = state.lock_config()?;
+        cfg.pairings.covers.retain(|h| !refused.contains(h));
+    }
+    Ok(())
+}
+
 fn pair_error(family: Family, e: io::Error) -> AppError {
     if e.kind() == io::ErrorKind::WouldBlock {
         AppError::new("pair_waiting").subject(family.id())

@@ -253,7 +253,7 @@ impl SharePage {
         let what: SharedString = what.join(" ").into();
 
         // Their keys come with them, but from an older Lueur, or when the
-        // sender has none: a new one that needs a pairing here then says so.
+        // sender has none: one that needs a pairing here then says so.
         let shut = |id: &String| !offer.opened.contains(id);
         let new_families: Vec<&str> = bulbs
             .iter()
@@ -265,15 +265,23 @@ impl SharePage {
             .filter(|f| new_families.contains(f))
             .map(family_name)
             .collect();
-        let lacking = covers_needing(covers.iter().filter(|c| !known_cover(c) && shut(&c.id)));
+        let lacking = covers_needing(
+            covers
+                .iter()
+                .filter(|c| shut(&c.id) && (!known_cover(c) || s.unlinked.contains(&c.id))),
+        );
         let and = t(cx, "share_and");
-        let keys: Vec<String> = [("share_keys", needing), ("share_keys_covers", lacking)]
+        let mut keys: Vec<String> = [("share_keys", needing), ("share_keys_covers", lacking)]
             .into_iter()
             .filter_map(|(key, brands)| {
                 let brands = listed(&brands, &and)?;
                 Some(fill(&t(cx, key), &[("brands", &brands)]))
             })
             .collect();
+        // Said even for what is here already: it may be here without its key.
+        if !offer.opened.is_empty() {
+            keys.insert(0, t(cx, "share_keys_come").to_string());
+        }
         let accept = match (bulbs.is_empty(), covers.is_empty()) {
             (_, true) => "share_accept",
             (true, false) => "share_accept_covers",
@@ -720,6 +728,8 @@ struct Snapshot {
     known: Vec<String>,
     /// The curtains the room already has.
     known_covers: Vec<String>,
+    /// Those of them not linked to this computer.
+    unlinked: Vec<String>,
     lang: Lang,
 }
 
@@ -735,6 +745,7 @@ impl Snapshot {
                 .iter()
                 .map(|b| b.device_id.clone())
                 .collect(),
+            unlinked: l.covers.unlinked().to_vec(),
             known_covers: l.config.covers.iter().map(|c| c.id.clone()).collect(),
             lang: l.lang(),
         }
@@ -781,10 +792,9 @@ fn take_gift(l: &mut Lueur, gift: &Gift, cx: &mut Context<Lueur>) {
     let before = l.config.covers.len();
     l.add_covers(gift.covers.clone(), cx);
     merged.covers_added = l.config.covers.len() - before;
-    if merged.covers_added > 0 {
-        // Their hubs are offered for pairing on their page.
-        l.search_covers(true, cx);
-    }
+    // Even with nothing new: what was here without its key has it now, and
+    // its hub is no longer to be paired.
+    l.search_again(cx);
     let text = merged_text(lang, &merged);
     match merged.added.first().cloned() {
         Some(first) => {

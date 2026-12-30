@@ -375,7 +375,8 @@ would show both streams at once. Two things keep them apart.
   visible computer draws an X25519 pair and beats the public half as `key`;
   the sender draws one per offer, and both derive an AES-256-GCM key from
   them. Only the pairings of what is sent go, and the receiver adds them to
-  its own on acceptance, never in place of one it has. Nothing else is
+  its own on acceptance, never in place of one it has, except a curtain
+  hub's it finds refused (`covers::forget_refused`). Nothing else is
   authenticated: a forged offer only shows bulbs the user may refuse, and a
   computer beating under another's name shows another code, eight characters
   drawn from its public key that both screens display. An older Lueur beats

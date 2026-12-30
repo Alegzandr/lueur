@@ -17,6 +17,14 @@ fn home() -> PathBuf {
 }
 
 impl Lueur {
+    /// Look at the network again once keys came from elsewhere, so what they
+    /// open no longer asks to be paired.
+    pub(super) fn search_again(&mut self, cx: &mut Context<Self>) {
+        self.search_asked = true;
+        cx.notify();
+        self.search_covers(true, cx);
+    }
+
     /// Save the configuration, credentials included, to a file the user
     /// picks.
     pub fn export_config(&mut self, cx: &mut Context<Self>) {
@@ -84,6 +92,7 @@ impl Lueur {
                         let text = this.t("imported");
                         this.inform(text, cx);
                         this.refresh_status(cx);
+                        this.search_again(cx);
                     },
                 );
             });

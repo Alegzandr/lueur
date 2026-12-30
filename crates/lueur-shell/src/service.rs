@@ -294,6 +294,7 @@ pub fn import_config(shell: &Shell, path: &Path) -> AppResult<AppConfig> {
     let mut config = AppConfig::from_json(&text).map_err(|e| invalid(&e))?;
     // The effect connects straight to these.
     validate_addresses(&config)?;
+    crate::covers::forget_refused(shell, &config.pairings.covers)?;
 
     {
         let mut guard = shell.lock_config()?;

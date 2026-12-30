@@ -35,7 +35,7 @@ use crate::Shell;
 use crate::error::{AppError, AppResult};
 use crate::share_keys::{self, KeyPair};
 use crate::state::AppState;
-use crate::{secrets, service};
+use crate::{covers, secrets, service};
 use lueur_core::config::AppConfig;
 use lueur_core::cover::{Cover, CoverKind};
 use lueur_core::device::common::is_lan;
@@ -202,6 +202,7 @@ pub fn send(shell: &Shell, to: &str, code: &str) -> AppResult<()> {
 pub fn answer(shell: &Shell, id: &str, accept: bool) -> AppResult<Gift> {
     let (gift, pairings) = shell.share.lock().answer(id, accept, Instant::now())?;
     if pairings != Pairings::default() {
+        covers::forget_refused(shell, &pairings.covers)?;
         secrets::merge_pairings(&mut shell.lock_config()?.pairings, pairings);
         service::applied(shell)?;
     }
