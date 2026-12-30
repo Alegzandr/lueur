@@ -141,10 +141,9 @@ Some bulbs need one thing first:
 | Nanoleaf | Hold the controller's power button for 5 to 7 seconds when Lueur asks. |
 | Smart Life / Tuya | Use **Smart Life** on the Devices page ([see below](#smart-life--tuya-bulbs)). |
 
-Motorised curtains and shutters are found, added, renamed and removed on the
-same page. What some need first is in
-[their table](#curtains-blinds-and-shutters). They are moved from a page of
-their own, **Curtains**, right under Lighting.
+Motorised curtains and shutters are found and added on the same page. What
+some need first is in [their table](#curtains-blinds-and-shutters). They are
+moved from a page of their own, **Curtains**, right under Lighting.
 
 ### 3. Place them in the room
 
@@ -259,8 +258,9 @@ the makers' documentation and the open projects that drive them.
 | Shelly in cover mode (2PM, Pro 2PM, 2.5) | Nothing. One locked with a password is not listed. |
 | Hunter Douglas and Luxaflex PowerView (with a hub or gateway) | Nothing. |
 
-- They are added, renamed and removed on the **Devices** page, and moved from
-  the **Curtains** page: one card each, and *Open all*, *Stop all*, *Close
+- They are added on the **Devices** page, then listed on the **Room** page,
+  where each is renamed and removed. They are moved from the **Curtains**
+  page: one card each, and *Open all*, *Stop all*, *Close
   all* and *All to favourite* above them.
 - Each can have a favourite position: bring it there with the slider, press
   the pin to keep it, and the star brings it back. With TaHoma the favourite
@@ -276,7 +276,7 @@ the makers' documentation and the open projects that drive them.
   position is unknown.
 - Gates, garage doors, awnings, pergolas and windows are never listed, so
   *Close all* cannot reach them.
-- Curtains are not on the room plan. **Share** sends them to another computer
+- Curtains are in the room's list, not on its plan. **Share** sends them to another computer
   with the bulbs, and the configuration file holds them. A curtain that came
   that way and whose hub needs a pairing says *Not linked to this computer
   yet* until the hub is paired there, or Smart Life signed in to.

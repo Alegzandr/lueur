@@ -5,8 +5,8 @@
 //! it is once it has stopped. So a cover sent somewhere is shown on its way
 //! there until its hub says it arrived, or enough time has passed.
 
-use crate::i18n::{self, Lang};
-use crate::state::{Lueur, View, model};
+use crate::i18n::{self, Lang, fill};
+use crate::state::{Lueur, ToastAction, View, model};
 use gpui::{App, Context, SharedString, Task, Window};
 use lueur_core::cover::{Cover, CoverCommand, CoverHub, CoverState, Family};
 use lueur_shell::covers::Standing;
@@ -200,7 +200,7 @@ pub fn doing_text(lang: Lang, doing: Doing) -> SharedString {
         Doing::Moving(_) => t("cover_moving"),
         Doing::At(100) => t("cover_open"),
         Doing::At(0) => t("cover_closed"),
-        Doing::At(p) => i18n::fill(
+        Doing::At(p) => fill(
             &t("cover_at"),
             &[("n", &i18n::pct(lang, f32::from(p) / 100.0))],
         )
@@ -229,17 +229,17 @@ pub fn name_or_number(lang: Lang, name: &str, taken: &[String]) -> String {
     }
     let pattern = i18n::text(lang, "cover_n");
     (1..)
-        .map(|n: usize| i18n::fill(&pattern, &[("n", &n.to_string())]))
+        .map(|n: usize| fill(&pattern, &[("n", &n.to_string())]))
         .find(|n| !taken.contains(n))
         .unwrap_or_default()
 }
 
 impl Lueur {
-    /// Ask the covers where they stand, when their page shows, or Lighting,
-    /// whose scenes keep it, and enough time has passed: every poll while one
+    /// Ask the covers where they stand, when a page that shows them does, or
+    /// Lighting, whose scenes keep it, and enough time has passed: every poll while one
     /// is on its way, seldom at rest.
     pub fn poll_covers(&mut self, cx: &mut Context<Self>) {
-        let shown = matches!(self.view, View::Lighting | View::Covers | View::Devices);
+        let shown = matches!(self.view, View::Lighting | View::Covers | View::Room);
         if !shown || self.config.covers.is_empty() {
             return;
         }
@@ -447,9 +447,9 @@ impl Lueur {
         let text = match to {
             Some(p) => {
                 let n = i18n::pct(self.lang(), f32::from(p) / 100.0);
-                i18n::fill(&self.t(what), &[("name", &name), ("n", &n)])
+                fill(&self.t(what), &[("name", &name), ("n", &n)])
             }
-            None => i18n::fill(&self.t("cover_favorite_dropped"), &[("name", &name)]),
+            None => fill(&self.t("cover_favorite_dropped"), &[("name", &name)]),
         };
         match undo {
             Some(before) => {
@@ -501,6 +501,38 @@ impl Lueur {
             this.covers.asked = None;
             this.poll_covers(cx);
         });
+    }
+
+    pub fn rename_cover(&mut self, id: &str, name: String, cx: &mut Context<Self>) {
+        self.edit(cx, |c| {
+            if let Some(cover) = c.covers.iter_mut().find(|x| x.id == id) {
+                cover.name = name;
+            }
+        });
+    }
+
+    /// Take a cover out of the room, with an undo in the toast.
+    pub fn remove_cover(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.config.covers.iter().position(|c| c.id == id) else {
+            return;
+        };
+        let cover = self.config.covers[index].clone();
+        self.edit(cx, |c| {
+            c.covers.remove(index);
+        });
+        let text = fill(&self.t("cover_removed"), &[("name", &cover.name)]);
+        let undo: ToastAction = Rc::new(move |_, cx| {
+            let cover = cover.clone();
+            model(cx).update(cx, |l, cx| {
+                l.edit(cx, |c| {
+                    if !c.covers.iter().any(|x| x.id == cover.id) {
+                        c.covers.insert(index.min(c.covers.len()), cover);
+                    }
+                })
+            });
+        });
+        let label = self.t("undo");
+        self.inform_with(text, label, undo, cx);
     }
 
     /// Look for covers and hubs on the network. `quiet` keeps a failure of

@@ -1,15 +1,13 @@
 //! The curtains and shutters on the Devices page: those the network offers,
-//! the hubs waiting to be paired, each with what its brand asks for, and
-//! those of the room, renamed and removed here. They are moved from the
+//! and the hubs waiting to be paired, each with what its brand asks for. Once
+//! added they are named and removed on the Room page, and moved from the
 //! Curtains page.
 //!
 //! What a search found and where the curtains stand live in the app's
-//! [`Lueur`] (`crate::covers`); this keeps the pairing under way and the name
-//! being typed. The page holds it and draws its parts among its own.
+//! [`Lueur`] (`crate::covers`); this keeps the pairing under way. The page holds it and draws its parts among its own.
 
-use super::actions::MAX_LIGHT_NAME;
-use super::controls::{Look, btn, disclosure, group_head, icon_btn, note, spinner};
-use crate::covers::{Doing, family_name, name_or_number};
+use super::controls::{Look, btn, disclosure, group_head, note, spinner};
+use crate::covers::{family_name, name_or_number};
 use crate::i18n::{error_text, fill, t};
 use crate::state::{Lueur, View, model};
 use crate::theme::{Theme, size};
@@ -50,22 +48,12 @@ enum Step {
     Failed(AppError),
 }
 
-/// A cover whose name is being typed.
-struct Renaming {
-    id: String,
-    /// Its name as the field was entered, to give back if it is left empty.
-    before: String,
-    input: Entity<TextInput>,
-    _subs: Vec<Subscription>,
-}
-
 pub(super) struct CoverDevices {
     lueur: Entity<Lueur>,
     joining: Option<Joining>,
     /// Bumped by every pairing started or cancelled, so an older one still
     /// waiting on its hub knows to stop.
     run: u64,
-    renaming: Option<Renaming>,
     /// The help, opened or closed by hand; until then it opens by itself when
     /// a search found nothing.
     help_open: Option<bool>,
@@ -103,7 +91,6 @@ impl CoverDevices {
             lueur,
             joining: None,
             run: 0,
-            renaming: None,
             help_open: None,
             handles: HashMap::new(),
             focus_next: None,
@@ -122,14 +109,6 @@ impl CoverDevices {
     /// Look for curtains and hubs.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         self.lueur.update(cx, |l, cx| l.search_covers(false, cx));
-    }
-
-    /// The page's Smart Life sign-in brings the bulbs and the curtains.
-    fn ask_tuya(&mut self, cx: &mut Context<Self>) {
-        self.lueur.update(cx, |l, cx| {
-            l.tuya_asked = true;
-            l.show(View::Devices, cx);
-        });
     }
 
     /// Start pairing `hub`: its field, or the wait for a gesture.
@@ -275,89 +254,20 @@ impl CoverDevices {
         }));
     }
 
-    /// Turn a cover's name into a field, the keyboard in it.
-    fn start_rename(
-        &mut self,
-        id: String,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.finish_rename(cx);
-        let label = t(cx, "cover_name");
-        let input = cx.new(|cx| TextInput::new(cx, name.clone(), label, "", MAX_LIGHT_NAME));
-        let focus = input.read(cx).focus_handle(cx);
-        let cover = id.clone();
-        let typed = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
-            match event {
-                InputEvent::Changed => {
-                    let text = input.read(cx).text().to_string();
-                    this.rename(&cover, text, cx);
-                }
-                // Enter leaves the field, the keyboard back on the name.
-                InputEvent::Submit => {
-                    this.focus_next = Some(format!("name-{cover}"));
-                    this.finish_rename(cx);
-                }
-            }
-        });
-        let left = cx.on_blur(&focus, window, |this, _, cx| this.finish_rename(cx));
-        focus.focus(window, cx);
-        self.renaming = Some(Renaming {
-            id,
-            before: name,
-            input,
-            _subs: vec![typed, left],
-        });
-        cx.notify();
-    }
-
-    fn rename(&self, id: &str, name: String, cx: &mut Context<Self>) {
-        self.lueur.update(cx, |l, cx| {
-            l.edit(cx, |c| {
-                if let Some(cover) = c.covers.iter_mut().find(|x| x.id == id) {
-                    cover.name = name;
-                }
-            })
-        });
-    }
-
-    /// Leave the field: a cover left without a name gets its old one back.
-    fn finish_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(r) = self.renaming.take() else {
-            return;
-        };
-        let typed = r.input.read(cx).text().trim().to_string();
-        let name = if typed.is_empty() { r.before } else { typed };
-        self.rename(&r.id, name, cx);
-        cx.notify();
-    }
-
-    /// Take a cover out of the room, with an undo in the toast.
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Add covers to the room, and say where they went: they leave this list.
+    fn add(&mut self, covers: Vec<Cover>, cx: &mut Context<Self>) {
         self.focus_next = Some("head".into());
-        let id = id.to_string();
         self.lueur.update(cx, |l, cx| {
-            let Some(index) = l.config.covers.iter().position(|c| c.id == id) else {
-                return;
+            let text = match covers.as_slice() {
+                [one] => fill(&l.t("cover_added"), &[("name", &one.name)]),
+                many => fill(&l.t("covers_added"), &[("n", &many.len().to_string())]),
             };
-            let cover = l.config.covers[index].clone();
-            l.edit(cx, |c| {
-                c.covers.remove(index);
+            l.add_covers(covers, cx);
+            let open = Rc::new(|_: &mut Window, cx: &mut App| {
+                model(cx).update(cx, |l, cx| l.show(View::Room, cx));
             });
-            let text = fill(&l.t("cover_removed"), &[("name", &cover.name)]);
-            let undo = Rc::new(move |_: &mut Window, cx: &mut App| {
-                let cover = cover.clone();
-                model(cx).update(cx, |l, cx| {
-                    l.edit(cx, |c| {
-                        if !c.covers.iter().any(|x| x.id == cover.id) {
-                            c.covers.insert(index.min(c.covers.len()), cover);
-                        }
-                    })
-                });
-            });
-            let label = l.t("undo");
-            l.inform_with(text, label, undo, cx);
+            let label = l.t("share_open_room");
+            l.inform_with(text, label, open, cx);
         });
         cx.notify();
     }
@@ -392,44 +302,6 @@ impl CoverDevices {
             .text_color(theme.text)
             .truncate()
             .child(name)
-    }
-
-    /// The name on its line, a field once chosen.
-    fn card_name(&mut self, cover: &Cover, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let editing = self
-            .renaming
-            .as_ref()
-            .filter(|r| r.id == cover.id)
-            .map(|r| r.input.clone());
-        let focus = self.handle(&format!("name-{}", cover.id), true, cx);
-        match editing {
-            Some(input) => div().ml(px(-9.0)).child(input).into_any_element(),
-            // Plain text until it is pointed at or chosen, then a field, as
-            // a light's name.
-            None => {
-                let (id, current) = (cover.id.clone(), cover.name.clone());
-                ui::pressable(key("cover-name", &cover.id), theme)
-                    .track_focus(&focus)
-                    .role(Role::TextInput)
-                    .aria_label(t(cx, "cover_name"))
-                    .aria_value(SharedString::from(cover.name.clone()))
-                    .cursor_text()
-                    .ml(px(-9.0))
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(size::R_MD))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .hover(|s| s.bg(theme.surface).border_color(theme.line_strong))
-                    .child(Self::plain_name(cover.name.clone().into(), theme))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_rename(id.clone(), current.clone(), window, cx)
-                    }))
-                    .into_any_element()
-            }
-        }
     }
 
     /// A cover the network offers.
@@ -469,9 +341,7 @@ impl CoverDevices {
                     theme,
                     cx.listener(move |this, _, _, cx| {
                         let cover = cover.clone();
-                        this.focus_next = Some(format!("name-{}", cover.id));
-                        this.lueur.update(cx, |l, cx| l.add_covers(vec![cover], cx));
-                        cx.notify();
+                        this.add(vec![cover], cx);
                     }),
                 )
                 .aria_label(SharedString::from(label)),
@@ -745,6 +615,7 @@ impl CoverDevices {
     /// What the network offers: hubs to pair, curtains to add, and which
     /// ones work.
     pub(super) fn network(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let head = self.handle("head", false, cx);
         let own = self.lueur.read(cx).config.covers.clone();
         let (found, waiting, searching, searched, lang) = {
             let l = self.lueur.read(cx);
@@ -808,10 +679,7 @@ impl CoverDevices {
                 None,
                 theme,
                 cx.listener(move |this, _, _, cx| {
-                    this.focus_next = Some("head".into());
-                    let covers = fresh.clone();
-                    this.lueur.update(cx, |l, cx| l.add_covers(covers, cx));
-                    cx.notify();
+                    this.add(fresh.clone(), cx);
                 }),
             )
             .into_any_element()
@@ -820,105 +688,11 @@ impl CoverDevices {
             .child(group_head(
                 "covers-network",
                 t(cx, "covers_network"),
-                None,
+                Some(&head),
                 all,
                 theme,
             ))
             .child(ui::card(theme).children(rows))
-            .into_any_element()
-    }
-
-    /// The curtains of the room, one line each, or nothing before the first.
-    pub(super) fn room(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let own = self.lueur.read(cx).config.covers.clone();
-        if own.is_empty() {
-            return None;
-        }
-        let head = self.handle("head", false, cx);
-        let lueur = self.lueur.clone();
-        let open = btn(
-            "covers-open-page",
-            t(cx, "share_open_covers"),
-            Look::Plain,
-            true,
-            false,
-            None,
-            theme,
-            move |_, _, cx| lueur.update(cx, |l, cx| l.show(View::Covers, cx)),
-        )
-        .into_any_element();
-        let rows: Vec<AnyElement> = own
-            .iter()
-            .enumerate()
-            .map(|(i, c)| self.own_row(i == 0, c, theme, cx))
-            .collect();
-        Some(
-            div()
-                .child(group_head(
-                    "covers-title",
-                    t(cx, "covers_room"),
-                    Some(&head),
-                    Some(open),
-                    theme,
-                ))
-                .child(ui::card(theme).children(rows))
-                .into_any_element(),
-        )
-    }
-
-    /// A cover of the room: its name to change, its brand, and what takes it
-    /// out.
-    fn own_row(
-        &mut self,
-        first: bool,
-        cover: &Cover,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let family = cover.kind.family();
-        let unlinked = self.lueur.read(cx).covers.doing(&cover.id) == Doing::Unlinked;
-        // One that came from another computer, or from a file, waits for its
-        // pairing here: its hub is offered among those of the network, its
-        // Smart Life key comes with the sign-in.
-        let meta: SharedString = if unlinked {
-            format!("{}, {}", t(cx, "cover_unlinked"), family_name(family)).into()
-        } else {
-            family_name(family).into()
-        };
-        let what = t(cx, "remove_cover");
-        let label = fill(
-            &t(cx, "labelled"),
-            &[("name", &cover.name), ("what", &what)],
-        );
-        let id = cover.id.clone();
-        let name = self.card_name(cover, theme, cx);
-        self.row(first, theme)
-            .id(key("cover-row", &cover.id))
-            .role(Role::Group)
-            .aria_label(SharedString::from(cover.name.clone()))
-            .child(cover_mark(None, theme))
-            .child(Self::words(name, meta, theme))
-            .when(unlinked && family == Family::Tuya, |d| {
-                d.child(btn(
-                    key("cover-tuya", &cover.id),
-                    t(cx, "tuya_open"),
-                    Look::Default,
-                    true,
-                    false,
-                    None,
-                    theme,
-                    cx.listener(|this, _, _, cx| this.ask_tuya(cx)),
-                ))
-            })
-            .child(icon_btn(
-                key("cover-remove", &cover.id),
-                "trash",
-                label.into(),
-                what,
-                Look::Danger,
-                theme,
-                cx.listener(move |this, _, _, cx| this.remove(&id, cx)),
-            ))
             .into_any_element()
     }
 

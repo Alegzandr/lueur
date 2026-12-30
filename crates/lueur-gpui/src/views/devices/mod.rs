@@ -437,8 +437,7 @@ impl Render for DevicesPage {
         let has_lights = !self.lueur.read(cx).config.room.lights.is_empty();
         // Side by side once the room has something and the window is wide
         // enough for two columns; before that, the network alone.
-        let has_covers = !self.lueur.read(cx).config.covers.is_empty();
-        let two_cols = (has_lights || has_covers) && window.viewport_size().width >= px(1200.0);
+        let two_cols = has_lights && window.viewport_size().width >= px(1200.0);
         let said = self.said(cx);
         let header = self.header(cx);
         let check = self.device_check(cx);
@@ -446,17 +445,16 @@ impl Render for DevicesPage {
         let tuya = self.tuya_panel(cx);
         let network = self.network_column(cx);
         let lights = has_lights.then(|| self.lights_column(cx));
-        let (their_network, their_room) = {
+        let their_network = {
             let theme = *theme(cx);
             self.covers.update(cx, |c, cx| {
                 c.settle(window, cx);
-                let network = div()
+                div()
                     .flex()
                     .flex_col()
                     .gap(px(size::S6))
                     .child(c.network(&theme, cx))
-                    .child(ui::card(&theme).child(c.help(&theme, cx)));
-                (network, c.room(&theme, cx))
+                    .child(ui::card(&theme).child(c.help(&theme, cx)))
             })
         };
         let network = div()
@@ -465,28 +463,20 @@ impl Render for DevicesPage {
             .gap(px(size::S6))
             .child(network)
             .child(their_network);
-        let own = (has_lights || has_covers).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(size::S6))
-                .children(lights)
-                .children(their_room)
-        });
         let columns = if two_cols {
             div()
                 .flex()
                 .items_start()
                 .gap(px(36.0))
                 .child(div().flex_1().min_w_0().child(network))
-                .children(own.map(|c| div().flex_1().min_w_0().child(c)))
+                .children(lights.map(|c| div().flex_1().min_w_0().child(c)))
         } else {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(size::S6))
                 .child(network)
-                .children(own)
+                .children(lights)
         };
         // The keyboard goes where the page sent it, now that the place it
         // goes to has its handle.
@@ -501,11 +491,7 @@ impl Render for DevicesPage {
             .flex_1()
             .w_0()
             .min_w_0()
-            .max_w(px(if has_lights || has_covers {
-                1240.0
-            } else {
-                820.0
-            }))
+            .max_w(px(if has_lights { 1240.0 } else { 820.0 }))
             .flex()
             .flex_col()
             .gap(px(size::S6))

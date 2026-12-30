@@ -67,8 +67,9 @@ Several things together, the first one leading:
 - Six pages: **Lighting** (Screen, effects, moods, a white or a colour
   of one's own, per-light controls, sleep timer), **Curtains** (open, stop,
   close and set the curtains and shutters, favourite positions), **Room** (top-down floor
-  plan to draw on), **Devices** (bulbs and curtains: discovery,
-  identify, pairing, names, Smart Life import), **Share** (send one's bulbs and curtains to another computer
+  plan to draw on, and the list of what the room holds, curtains included,
+  to name and remove), **Devices** (bulbs and curtains: discovery, identify,
+  pairing, Smart Life import), **Share** (send one's bulbs and curtains to another computer
   running Lueur, the configuration file), **Settings**.
 - On Windows, Screen starts by itself when a game or video goes
   fullscreen and restores each light afterwards.

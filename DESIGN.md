@@ -300,6 +300,7 @@ column, 296px, sits on its right, on the page's ground like any other cards,
 under the same title line and with the plan's top edge. It is never a panel
 against the window's edge. With nothing selected it lists the lights (a zone
 mark, the name, the zone in words, a lamp dot when the bulb is missing), the
+curtains when there are some (their brand under the name), the
 screen and the walls (paint, then the corners folded away), each as a card
 of rows with its own *add*. A pick opens the object in its place, behind a
 back link. The column scrolls on its own, without a bar: the edge where more

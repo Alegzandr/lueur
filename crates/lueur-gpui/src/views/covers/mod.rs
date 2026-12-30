@@ -1,6 +1,6 @@
 //! The Curtains page: the curtains and shutters of the room, moved one by one
 //! or all together, and brought back to their favourite position. They are
-//! found, paired, named and removed on the Devices page.
+//! found and paired on the Devices page, named and removed on the Room page.
 
 mod card;
 

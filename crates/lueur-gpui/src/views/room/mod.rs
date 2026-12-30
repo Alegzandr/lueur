@@ -14,6 +14,7 @@ pub mod history;
 mod inspector;
 pub mod plan;
 
+use crate::covers::name_or_number;
 use crate::i18n::{fill, t};
 use crate::state::{Lueur, ToastAction, View, model};
 use crate::theme::{size, theme};
@@ -26,6 +27,7 @@ use gpui::{
 use history::{History, Snap};
 use lueur_core::color::Rgb;
 use lueur_core::config::AppConfig;
+use lueur_core::cover::Cover;
 use lueur_core::geometry::{Room, Vec2, map_light};
 use lueur_shell::service;
 use plan::{Other, Target, ViewBox};
@@ -75,8 +77,10 @@ struct Fields {
     /// The selection they are for, as in [`RoomPage::selected_key`].
     key: String,
     name: Option<Entity<TextInput>>,
-    x: Entity<TextInput>,
-    y: Entity<TextInput>,
+    /// The name as the field was made, given back if it is left empty.
+    before: String,
+    /// X and Y. A curtain has none: it is not on the plan.
+    pos: Option<[Entity<TextInput>; 2]>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,7 +88,7 @@ impl Fields {
     fn any_focused(&self, window: &Window, cx: &App) -> bool {
         self.name
             .iter()
-            .chain([&self.x, &self.y])
+            .chain(self.pos.iter().flatten())
             .any(|f| f.focus_handle(cx).is_focused(window))
     }
 }
@@ -98,6 +102,8 @@ struct Now {
 pub struct RoomPage {
     lueur: Entity<Lueur>,
     other: Option<Other>,
+    /// The curtain picked in the list, by its id.
+    cover: Option<String>,
     drag: Option<Drag>,
     hover: Option<Target>,
     /// The view held still while dragging, and the one drawn last.
@@ -139,6 +145,7 @@ impl RoomPage {
         RoomPage {
             lueur,
             other: None,
+            cover: None,
             drag: None,
             hover: None,
             held: None,
@@ -173,6 +180,10 @@ impl RoomPage {
         let l = self.lueur.read(cx);
         let shown = l.view == View::Room;
         let snap = Snap::of(&l.config);
+        // A light picked from another page takes the place of a curtain.
+        if l.selected_light.is_some() {
+            self.cover = None;
+        }
         if shown {
             if !self.shown {
                 self.history.track(&snap);
@@ -224,10 +235,20 @@ impl RoomPage {
             .filter(|id| l.config.room.lights.iter().any(|x| x.id == *id))
     }
 
+    /// The curtain picked, while the room still has it.
+    fn selected_cover(&self, cx: &App) -> Option<Cover> {
+        let id = self.cover.as_ref()?;
+        let covers = &self.lueur.read(cx).config.covers;
+        covers.iter().find(|c| c.id == *id).cloned()
+    }
+
     /// The list row of what is selected now, e.g. "light:<id>" or "corner:2".
     fn selected_key(&self, cx: &App) -> Option<String> {
         if let Some(id) = self.selected_light(cx) {
             return Some(format!("light:{id}"));
+        }
+        if let Some(cover) = self.selected_cover(cx) {
+            return Some(format!("cover:{}", cover.id));
         }
         match self.other {
             Some(Other::Screen) => Some("screen".into()),
@@ -238,12 +259,14 @@ impl RoomPage {
 
     /// The keys of the list's rows, in their order.
     fn row_keys(&self, cx: &App) -> Vec<String> {
-        let room = &self.lueur.read(cx).config.room;
+        let config = &self.lueur.read(cx).config;
+        let room = &config.room;
         let mut keys: Vec<String> = room
             .lights
             .iter()
             .map(|l| format!("light:{}", l.id))
             .collect();
+        keys.extend(config.covers.iter().map(|c| format!("cover:{}", c.id)));
         keys.push("screen".into());
         if self.corners_open {
             keys.extend((0..room.walls.len()).map(|i| format!("corner:{i}")));
@@ -252,7 +275,9 @@ impl RoomPage {
     }
 
     pub(super) fn select_light(&mut self, id: String, cx: &mut Context<Self>) {
+        self.leave_name(cx);
         self.other = None;
+        self.cover = None;
         self.lueur.update(cx, |l, cx| {
             l.selected_light = Some(id);
             cx.notify();
@@ -261,11 +286,13 @@ impl RoomPage {
     }
 
     pub(super) fn select_other(&mut self, other: Other, cx: &mut Context<Self>) {
+        self.leave_name(cx);
         self.lueur.update(cx, |l, cx| {
             l.selected_light = None;
             cx.notify();
         });
         self.other = Some(other);
+        self.cover = None;
         if matches!(other, Other::Corner(_)) {
             self.corners_open = true;
         }
@@ -284,6 +311,12 @@ impl RoomPage {
         self.pending_focus = Some(PendingFocus::Inspector);
     }
 
+    fn pick_cover(&mut self, id: String, cx: &mut Context<Self>) {
+        self.clear_selection(false, cx);
+        self.cover = Some(id);
+        self.pending_focus = Some(PendingFocus::Inspector);
+    }
+
     /// Only take the focus back from the inspector or from nowhere, never
     /// from a control the user has since moved to.
     fn focus_is_ours(&self, window: &Window, cx: &App) -> bool {
@@ -293,6 +326,7 @@ impl RoomPage {
     /// Back to the list. With `refocus`, the focus returns to the row of
     /// what was selected.
     fn clear_selection(&mut self, refocus: bool, cx: &mut Context<Self>) {
+        self.leave_name(cx);
         let key = self.selected_key(cx);
         self.lueur.update(cx, |l, cx| {
             if l.selected_light.take().is_some() {
@@ -300,6 +334,7 @@ impl RoomPage {
             }
         });
         self.other = None;
+        self.cover = None;
         if refocus && key.is_some() {
             self.pending_focus = Some(PendingFocus::List { key, index: 0 });
         }
@@ -452,9 +487,24 @@ impl RoomPage {
         cx.notify();
     }
 
+    fn remove_cover(&mut self, id: &str, refocus: bool, cx: &mut Context<Self>) {
+        let row = self.row_index(&format!("cover:{id}"), cx);
+        self.lueur.update(cx, |l, cx| l.remove_cover(id, cx));
+        self.cover = None;
+        if refocus {
+            self.pending_focus = Some(PendingFocus::List {
+                key: None,
+                index: row,
+            });
+        }
+        cx.notify();
+    }
+
     fn remove_selected(&mut self, refocus: bool, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_light(cx) {
             self.remove_light(&id, refocus, cx);
+        } else if let Some(cover) = self.selected_cover(cx) {
+            self.remove_cover(&cover.id, refocus, cx);
         } else if let Some(Other::Corner(i)) = self.other {
             self.remove_corner(i, refocus, cx);
         }
@@ -473,6 +523,10 @@ impl RoomPage {
     }
 
     fn nudge(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        // A curtain is not on the plan: there is nothing to move.
+        if self.cover.is_some() {
+            return;
+        }
         let light = self.selected_light(cx);
         let other = self.other;
         let by = |p: Vec2| plan::clamp_p(Vec2::new(p.x + dx, p.y + dy));
@@ -568,6 +622,47 @@ impl RoomPage {
         };
         if name != light.name {
             self.rename(id, &name, cx);
+        }
+    }
+
+    /// Once its field is left, a curtain keeps a name too: the one it had if
+    /// nothing was typed, or a numbered one.
+    fn settle_cover_name(&mut self, id: &str, before: &str, cx: &mut Context<Self>) {
+        self.lueur.update(cx, |l, cx| {
+            let covers = &l.config.covers;
+            let Some(cover) = covers.iter().find(|c| c.id == id) else {
+                return;
+            };
+            let name = match (cover.name.trim(), before.trim()) {
+                ("", "") => {
+                    let others = covers.iter().filter(|c| c.id != id);
+                    let taken: Vec<String> = others.map(|c| c.name.clone()).collect();
+                    name_or_number(l.lang(), "", &taken)
+                }
+                ("", before) => before.to_string(),
+                (typed, _) => typed.to_string(),
+            };
+            if name != cover.name {
+                l.rename_cover(id, name, cx);
+            }
+        });
+    }
+
+    /// Settle what the name field holds, once left, or before it goes with its
+    /// selection: it would go without losing the focus.
+    fn leave_name(&mut self, cx: &mut Context<Self>) {
+        let Some((key, before)) = self
+            .fields
+            .as_ref()
+            .filter(|f| f.name.is_some())
+            .map(|f| (f.key.clone(), f.before.clone()))
+        else {
+            return;
+        };
+        if let Some(id) = key.strip_prefix("light:") {
+            self.settle_name(id, &before, cx);
+        } else if let Some(id) = key.strip_prefix("cover:") {
+            self.settle_cover_name(id, &before, cx);
         }
     }
 
@@ -700,6 +795,7 @@ impl RoomPage {
             }
             "delete" | "backspace" => {
                 let removable = self.selected_light(cx).is_some()
+                    || self.selected_cover(cx).is_some()
                     || matches!(self.other, Some(Other::Corner(_)));
                 if !removable {
                     return;
@@ -725,7 +821,7 @@ impl RoomPage {
     fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.selected_key(cx);
         let pos = self.selected_pos(cx);
-        let (Some(key), Some(pos)) = (key, pos) else {
+        let Some(key) = key else {
             self.fields = None;
             return;
         };
@@ -733,8 +829,10 @@ impl RoomPage {
             self.fields = Some(self.make_fields(key, pos, window, cx));
             return;
         }
-        let Some(f) = &self.fields else { return };
-        for (input, v) in [(&f.x, pos.x), (&f.y, pos.y)] {
+        let Some((pos, [x, y])) = pos.zip(self.fields.as_ref().and_then(|f| f.pos.as_ref())) else {
+            return;
+        };
+        for (input, v) in [(x, pos.x), (y, pos.y)] {
             let text = v.to_string();
             if !input.focus_handle(cx).is_focused(window) && input.read(cx).text() != text {
                 input.update(cx, |i, cx| i.set_text(text, cx));
@@ -745,7 +843,7 @@ impl RoomPage {
     fn make_fields(
         &mut self,
         key: String,
-        pos: Vec2,
+        pos: Option<Vec2>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Fields {
@@ -778,48 +876,48 @@ impl RoomPage {
             }));
             input
         };
-        let x = axis_field(Axis::X, "pos_x", pos.x, cx);
-        let y = axis_field(Axis::Y, "pos_y", pos.y, cx);
+        let pos = pos.map(|pos| {
+            [
+                axis_field(Axis::X, "pos_x", pos.x, cx),
+                axis_field(Axis::Y, "pos_y", pos.y, cx),
+            ]
+        });
 
-        let name = key.strip_prefix("light:").map(|id| {
-            let id = id.to_string();
-            let before = self
-                .lueur
-                .read(cx)
-                .config
-                .room
-                .lights
-                .iter()
-                .find(|l| l.id == id)
-                .map(|l| l.name.clone())
-                .unwrap_or_default();
-            let label = t(cx, "light_name");
-            let input =
-                cx.new(|cx| TextInput::new(cx, before.clone(), label, "", plan::MAX_LIGHT_NAME));
-            let changed_id = id.clone();
-            let submit_id = id.clone();
-            let submit_before = before.clone();
+        let named = if let Some(id) = key.strip_prefix("light:") {
+            let lights = &self.lueur.read(cx).config.room.lights;
+            let light = lights.iter().find(|l| l.id == id);
+            light.map(|l| ("light_name", l.name.clone()))
+        } else {
+            self.selected_cover(cx).map(|c| ("cover_name", c.name))
+        };
+        let before = named.as_ref().map(|n| n.1.clone()).unwrap_or_default();
+        let name = named.map(|(label, name)| {
+            let label = t(cx, label);
+            let input = cx.new(|cx| TextInput::new(cx, name, label, "", plan::MAX_LIGHT_NAME));
+            let typed = key.clone();
             subs.push(
                 cx.subscribe(&input, move |this, input, e: &InputEvent, cx| match e {
                     InputEvent::Changed => {
                         let text = input.read(cx).text().to_string();
-                        this.rename(&changed_id, &text, cx);
+                        if let Some(id) = typed.strip_prefix("light:") {
+                            this.rename(id, &text, cx);
+                        } else if let Some(id) = typed.strip_prefix("cover:") {
+                            this.lueur.update(cx, |l, cx| l.rename_cover(id, text, cx));
+                        }
                     }
-                    InputEvent::Submit => this.settle_name(&submit_id, &submit_before, cx),
+                    InputEvent::Submit => this.leave_name(cx),
                 }),
             );
             let handle = input.focus_handle(cx);
-            subs.push(cx.on_blur(&handle, window, move |this, _, cx| {
-                this.settle_name(&id, &before, cx)
-            }));
+            subs.push(cx.on_blur(&handle, window, |this, _, cx| this.leave_name(cx)));
             input
         });
 
         Fields {
             key,
             name,
-            x,
-            y,
+            before,
+            pos,
             _subscriptions: subs,
         }
     }
@@ -827,12 +925,10 @@ impl RoomPage {
     /// Leaving a position field: take what it says, kept on the plan, and
     /// show what was kept (the clamped value, or the old one for no number).
     fn settle_pos(&mut self, axis: Axis, cx: &mut Context<Self>) {
-        let Some(f) = &self.fields else { return };
-        let input = if axis == Axis::X {
-            f.x.clone()
-        } else {
-            f.y.clone()
+        let Some([x, y]) = self.fields.as_ref().and_then(|f| f.pos.clone()) else {
+            return;
         };
+        let input = if axis == Axis::X { x } else { y };
         if let Ok(v) = input.read(cx).text().trim().parse::<f32>()
             && v.is_finite()
         {
@@ -982,7 +1078,7 @@ impl Render for RoomPage {
             });
         let header = self.header(&theme, cx);
         let stage = self.plan(&now, &theme, &colors, cx);
-        let side = if now.selected.is_some() || self.other.is_some() {
+        let side = if self.selected_key(cx).is_some() {
             self.inspector(&now, &theme, &colors, window, cx)
         } else {
             self.objects(&now, &theme, &colors, cx)
@@ -1015,17 +1111,21 @@ impl Render for RoomPage {
                             .children(coach)
                             .child(stage),
                     )
+                    // The column takes the plan's height and scrolls: laid
+                    // over its place, a long list cannot stretch the plan
+                    // past the window.
                     .child(
-                        div()
-                            .id("room-inspector")
-                            .track_focus(&self.inspector_focus)
-                            .w(px(296.0))
-                            .flex_none()
-                            .h_full()
-                            .smooth_scroll_y(&self.inspector_scroll)
-                            .flex()
-                            .flex_col()
-                            .child(side),
+                        div().relative().w(px(296.0)).flex_none().child(
+                            div()
+                                .id("room-inspector")
+                                .track_focus(&self.inspector_focus)
+                                .absolute()
+                                .inset_0()
+                                .smooth_scroll_y(&self.inspector_scroll)
+                                .flex()
+                                .flex_col()
+                                .child(side),
+                        ),
                     ),
             )
             .child(

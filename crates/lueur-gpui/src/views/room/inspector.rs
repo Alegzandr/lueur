@@ -4,7 +4,7 @@
 //! With nothing selected it lists what the room holds, in the order it is
 //! set up: the lights first, each saying which part of the picture it
 //! mirrors, so the letters on the plan read without a legend; then the
-//! screen; then the walls, their paint and, folded away, their corners.
+//! curtains, when there are some, which are not on the plan; then the screen; then the walls, their paint and, folded away, their corners.
 //! Once something is picked it shows that thing: what is set by hand first,
 //! in one card; the exact position, which the plan already gives by
 //! dragging, folded under it.
@@ -12,6 +12,7 @@
 use super::colors::PlanColors;
 use super::plan::{self, Other};
 use super::{Now, RoomPage, corner_name, lamp};
+use crate::covers::{Doing, doing_text, family_name};
 use crate::i18n::{Lang, fill, pct, t};
 use crate::state::View;
 use crate::theme::{Theme, size};
@@ -22,6 +23,7 @@ use gpui::{
     KeyDownEvent, Rgba, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use lueur_core::color::Rgb;
+use lueur_core::cover::{Cover, Family};
 use lueur_core::geometry::{Light, LightMapping, ScreenEdge, map_light};
 
 /// The wall paints offered.
@@ -357,6 +359,9 @@ impl RoomPage {
                 .into_any_element(),
         );
 
+        // The curtains and shutters.
+        let covers = self.covers_card(now, theme, cx);
+
         // The screen.
         let screen_meta = fill(
             &t(cx, "screen_meta"),
@@ -397,6 +402,7 @@ impl RoomPage {
                 theme,
             ))
             .child(ui::card(theme).p(px(3.0)).children(lights))
+            .children(covers)
             .child(
                 div()
                     .mt(px(size::S6))
@@ -410,6 +416,78 @@ impl RoomPage {
                     .child(walls),
             )
             .into_any_element()
+    }
+
+    /// The curtains of the room, one row each and one to add more, or nothing
+    /// before the first: many rooms have none.
+    fn covers_card(
+        &mut self,
+        now: &Now,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let covers = &now.config.covers;
+        if covers.is_empty() {
+            return None;
+        }
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (i, cover) in covers.iter().enumerate() {
+            let unlinked = self.lueur.read(cx).covers.doing(&cover.id) == Doing::Unlinked;
+            let meta: SharedString = if unlinked {
+                t(cx, "cover_unlinked")
+            } else {
+                family_name(cover.kind.family()).into()
+            };
+            let handle = self.row_handle(&format!("cover:{}", cover.id), cx);
+            let (id, page) = (cover.id.clone(), cx.entity().downgrade());
+            rows.push(
+                item(
+                    ("room-cover", i),
+                    format!("{}, {meta}", cover.name).into(),
+                    theme,
+                )
+                .track_focus(&handle)
+                .child(mark(ui::icon("blinds", 16.0, false, theme.text_2), theme))
+                .child(two_lines(
+                    cover.name.clone().into(),
+                    meta,
+                    theme.text,
+                    theme,
+                ))
+                .child(chevron(theme))
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    let _ = page.update(cx, |p, cx| p.pick_cover(id, cx));
+                })
+                .into_any_element(),
+            );
+            rows.push(rule(theme, 40.0).into_any_element());
+        }
+        let lueur = self.lueur.clone();
+        rows.push(
+            item("room-add-cover", t(cx, "add_cover"), theme)
+                .min_h(px(38.0))
+                .text_color(theme.text_2)
+                .child(
+                    div()
+                        .size(px(26.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(ui::icon("plus", 14.0, false, theme.text_2)),
+                )
+                .child(t(cx, "add_cover"))
+                // They come from the network, so from the Devices page.
+                .on_click(move |_, _, cx| lueur.update(cx, |l, cx| l.show(View::Devices, cx)))
+                .into_any_element(),
+        );
+        Some(
+            div()
+                .mt(px(size::S6))
+                .child(group_title(t(cx, "covers_room"), Some(covers.len()), theme))
+                .child(ui::card(theme).p(px(3.0)).children(rows))
+                .into_any_element(),
+        )
     }
 
     fn walls_card(&mut self, now: &Now, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -664,6 +742,8 @@ impl RoomPage {
             .and_then(|id| now.config.room.lights.iter().find(|l| l.id == *id))
         {
             self.light_inspector(light, now, theme, colors, window, cx)
+        } else if let Some(cover) = self.selected_cover(cx) {
+            self.cover_inspector(&cover, theme, cx)
         } else {
             match self.other {
                 Some(Other::Screen) => self.screen_inspector(now, theme, window, cx),
@@ -757,7 +837,7 @@ impl RoomPage {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(fields) = &self.fields else {
+        let Some([x, y]) = self.fields.as_ref().and_then(|f| f.pos.clone()) else {
             return div().into_any_element();
         };
         let axis = |letter: &'static str, input: gpui::Entity<ui::TextInput>| {
@@ -790,8 +870,8 @@ impl RoomPage {
                 div()
                     .flex()
                     .gap(px(size::S2))
-                    .child(axis("X", fields.x.clone()))
-                    .child(axis("Y", fields.y.clone())),
+                    .child(axis("X", x))
+                    .child(axis("Y", y)),
             )
             .child(hint(tip, theme))
             .into_any_element()
@@ -1072,6 +1152,92 @@ impl RoomPage {
             )
             .child(card)
             .child(div().mt(px(size::S3)).child(bulb))
+            .child(div().mt(px(size::S4)).flex().child(remove))
+            .into_any_element()
+    }
+
+    /// A curtain: its name to change, its brand and where it stands, the way
+    /// to what moves or links it, and what takes it out of the room.
+    fn cover_inspector(
+        &mut self,
+        cover: &Cover,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = self
+            .fields
+            .as_ref()
+            .and_then(|f| f.name.clone())
+            .map(|n| div().w_full().child(n));
+        let family = cover.kind.family();
+        let doing = self.lueur.read(cx).covers.doing(&cover.id);
+        let unlinked = doing == Doing::Unlinked;
+        let tuya = unlinked && family == Family::Tuya;
+        let what = t(
+            cx,
+            match (unlinked, tuya) {
+                (_, true) => "tuya_open",
+                (true, _) => "pair",
+                _ => "share_open_covers",
+            },
+        );
+        let lueur = self.lueur.clone();
+        let card = ui::card(theme)
+            .p(px(size::S3))
+            .gap(px(size::S3))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .text_size(px(size::T_MD))
+                    .child(mark(ui::icon("blinds", 16.0, false, theme.text_2), theme))
+                    .child(two_lines(
+                        family_name(family).into(),
+                        doing_text(*cx.global::<Lang>(), doing),
+                        theme.text,
+                        theme,
+                    )),
+            )
+            // Its pairing is done on the Devices page, its moves on Curtains.
+            .child(
+                div().flex().child(
+                    ui::button("room-cover-open", what, false, theme, move |_, _, cx| {
+                        lueur.update(cx, |l, cx| {
+                            l.tuya_asked = tuya;
+                            l.show(
+                                if unlinked {
+                                    View::Devices
+                                } else {
+                                    View::Covers
+                                },
+                                cx,
+                            );
+                        });
+                    })
+                    .h(px(28.0))
+                    .px(px(size::S3)),
+                ),
+            );
+        let (id, page) = (cover.id.clone(), cx.entity().downgrade());
+        let remove = plain_button(
+            "room-remove-cover",
+            "trash",
+            t(cx, "remove_cover"),
+            theme.danger,
+            theme,
+            move |_, window, cx| {
+                let _ = page.update(cx, |p, cx| {
+                    let ours = p.focus_is_ours(window, cx);
+                    p.remove_cover(&id, ours, cx);
+                });
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .children(name)
+            .child(div().mt(px(size::S3)).child(card))
             .child(div().mt(px(size::S4)).flex().child(remove))
             .into_any_element()
     }
