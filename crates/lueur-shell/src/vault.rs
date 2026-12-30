@@ -61,6 +61,29 @@ fn entry() -> Result<keyring::Entry, keyring::Error> {
     keyring::Entry::new(SERVICE, ACCOUNT)
 }
 
+/// The key the keyring holds.
+#[cfg(not(test))]
+fn stored_key() -> Result<Vec<u8>, keyring::Error> {
+    entry()?.get_secret()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by the one test that goes through the computer's own keyring.
+    static REAL_KEYRING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A fixed key in the tests: the macOS Keychain may ask the user before it
+/// answers, and a test would wait for that forever.
+#[cfg(test)]
+fn stored_key() -> Result<Vec<u8>, keyring::Error> {
+    if REAL_KEYRING.get() {
+        entry()?.get_secret()
+    } else {
+        Ok(vec![7; 32])
+    }
+}
+
 /// The credential string a binding's kind carries, if its family has one.
 fn credential_mut(kind: &mut DeviceKind) -> Option<&mut String> {
     match kind {
@@ -216,7 +239,7 @@ impl Vault {
     /// Open the vault for `data_dir` and give `cfg` back its credentials.
     pub fn open(data_dir: &Path, cfg: &mut AppConfig) -> Vault {
         let path = data_dir.join(FILE_NAME);
-        let key = match entry().and_then(|e| e.get_secret()) {
+        let key = match stored_key() {
             Ok(raw) => match <[u8; 32]>::try_from(raw.as_slice()) {
                 Ok(key) => Some(key),
                 Err(_) => {
@@ -471,6 +494,7 @@ mod tests {
     #[test]
     #[ignore]
     fn vault_round_trip() {
+        REAL_KEYRING.set(true);
         let dir = std::env::temp_dir().join(format!("lueur-vault-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = entry().and_then(|e| e.delete_credential());
