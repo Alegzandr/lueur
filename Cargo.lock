@@ -3750,7 +3750,7 @@ dependencies = [
 
 [[package]]
 name = "lueur-core"
-version = "0.25.2"
+version = "0.26.0"
 dependencies = [
  "aes",
  "if-addrs",
@@ -3764,7 +3764,7 @@ dependencies = [
 
 [[package]]
 name = "lueur-gpui"
-version = "0.25.2"
+version = "0.26.0"
 dependencies = [
  "async-channel",
  "embed-resource",
@@ -3786,7 +3786,7 @@ dependencies = [
 
 [[package]]
 name = "lueur-shell"
-version = "0.25.2"
+version = "0.26.0"
 dependencies = [
  "aes-gcm",
  "auto-launch",
@@ -3824,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "lueur-sign"
-version = "0.25.2"
+version = "0.26.0"
 dependencies = [
  "base64",
  "minisign",
