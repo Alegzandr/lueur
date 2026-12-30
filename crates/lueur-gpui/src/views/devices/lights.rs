@@ -2,7 +2,7 @@
 //! row: the light it gives, its name, which can be changed in place, and
 //! its bulb.
 
-use super::BulbsPage;
+use super::DevicesPage;
 use super::actions::{self, MAX_LIGHT_NAME};
 use super::brands::bulb_label;
 use super::controls::{Look, btn, group_head, icon_btn, light_dot};
@@ -24,7 +24,7 @@ pub struct Renaming {
     _subs: Vec<Subscription>,
 }
 
-impl BulbsPage {
+impl DevicesPage {
     /// Turn a light's name into a field, the keyboard in it.
     fn start_rename(
         &mut self,

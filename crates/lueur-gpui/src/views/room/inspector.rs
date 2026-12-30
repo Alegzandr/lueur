@@ -16,7 +16,7 @@ use crate::i18n::{Lang, fill, pct, t};
 use crate::state::View;
 use crate::theme::{Theme, size};
 use crate::ui;
-use crate::views::bulbs::brands::bulb_label;
+use crate::views::devices::brands::bulb_label;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, IntoElement,
     KeyDownEvent, Rgba, Role, SharedString, Stateful, Window, div, prelude::*, px,
@@ -1032,7 +1032,7 @@ impl RoomPage {
                             false,
                             theme,
                             move |_, _, cx| {
-                                lueur.update(cx, |l, cx| l.show(View::Bulbs, cx));
+                                lueur.update(cx, |l, cx| l.show(View::Devices, cx));
                             },
                         )
                         .h(px(26.0))
@@ -1263,7 +1263,7 @@ fn preview(m: &LightMapping, on: bool, theme: &Theme, colors: &PlanColors, cx: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::bulbs::brands::bulb_label;
+    use crate::views::devices::brands::bulb_label;
     use lueur_core::config::DeviceBinding;
 
     #[test]

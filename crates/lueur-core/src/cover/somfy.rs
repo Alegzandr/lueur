@@ -10,8 +10,8 @@
 //! Protocol: <https://github.com/Somfy-Developer/Somfy-TaHoma-Developer-Mode>
 
 use super::{
-    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Seen, TIMEOUT, flip, invalid,
-    json, percent, text,
+    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Preset, Seen, TIMEOUT, flip,
+    invalid, json, percent, text,
 };
 use crate::device::common;
 use crate::device::http;
@@ -146,6 +146,15 @@ fn device(hub: &CoverHub, d: &Value) -> Option<Seen> {
         });
     let moving = state("core:MovingState")
         .is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true"));
+    // My, the favourite its remote brings back. A two-way motor says where it
+    // is and lets it be set; a one-way one only goes there. Some boxes give
+    // 105 for a motor that has none recorded: read as unknown.
+    let preset = takes("my").then(|| Preset {
+        position: state("core:Memorized1PositionState")
+            .and_then(percent)
+            .map(flip),
+        settable: takes("setMemorized1Position"),
+    });
     Some(Seen {
         cover: Cover {
             id: format!("{ID_PREFIX}{url}"),
@@ -155,9 +164,14 @@ fn device(hub: &CoverHub, d: &Value) -> Option<Seen> {
             ip: hub.ip.clone(),
             port: hub.port,
             positionable: takes("setClosure"),
+            favorite: None,
             kind: CoverKind::Somfy { url },
         },
-        state: CoverState { position, moving },
+        state: CoverState {
+            position,
+            moving,
+            preset,
+        },
     })
 }
 
@@ -180,6 +194,8 @@ fn scenario(moves: &[(&Cover, CoverCommand)]) -> Value {
                 CoverCommand::Close => ("close", json!([])),
                 CoverCommand::Stop => ("stop", json!([])),
                 CoverCommand::Position(p) => ("setClosure", json!([flip(*p)])),
+                CoverCommand::Favorite => ("my", json!([])),
+                CoverCommand::KeepFavorite(p) => ("setMemorized1Position", json!([flip(*p)])),
             };
             Some(json!({
                 "deviceURL": url,
@@ -229,7 +245,8 @@ mod tests {
             seen.state,
             CoverState {
                 position: Some(70),
-                moving: true
+                moving: true,
+                preset: None,
             }
         );
     }
@@ -240,7 +257,50 @@ mod tests {
         let d = listed("RollerShutter", &["open", "close", "stop", "my"], json!([]));
         let seen = device(&h, &d).unwrap();
         assert!(!seen.cover.positionable);
-        assert_eq!(seen.state, CoverState::default());
+        // It has a My all the same, though it never says where.
+        assert_eq!(
+            seen.state,
+            CoverState {
+                preset: Some(Preset::default()),
+                ..CoverState::default()
+            }
+        );
+    }
+
+    #[test]
+    fn my_is_read_and_set_as_the_favourite() {
+        let h = hub(Family::Somfy, "somfy:1", "192.168.1.2");
+        let my = |value: Value| {
+            let d = listed(
+                "RollerShutter",
+                &["open", "close", "setClosure", "my", "setMemorized1Position"],
+                json!([{ "name": "core:Memorized1PositionState", "type": 1, "value": value }]),
+            );
+            device(&h, &d).unwrap().state.preset.unwrap()
+        };
+        assert_eq!(
+            my(json!(60)),
+            Preset {
+                position: Some(40),
+                settable: true
+            }
+        );
+        assert_eq!(my(json!(105)).position, None);
+        let c = cover(
+            CoverKind::Somfy {
+                url: "io://1/2".into(),
+            },
+            true,
+        );
+        let sent = |m| scenario(&[(&c, m)])["actions"][0]["commands"][0].clone();
+        assert_eq!(
+            sent(CoverCommand::Favorite),
+            json!({ "name": "my", "parameters": [] })
+        );
+        assert_eq!(
+            sent(CoverCommand::KeepFavorite(40)),
+            json!({ "name": "setMemorized1Position", "parameters": [60] })
+        );
     }
 
     #[test]

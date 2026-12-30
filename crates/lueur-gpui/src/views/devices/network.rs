@@ -5,7 +5,7 @@
 use super::brands::{device_brand, supports_music};
 use super::controls::{Look, btn, disclosure, group_head, note, spinner};
 use super::pairing::PairStep;
-use super::{BulbsPage, actions};
+use super::{DevicesPage, actions};
 use crate::i18n::{fill, t, tn};
 use crate::theme::{Theme, size, theme};
 use crate::ui::{self, SmoothScrollY};
@@ -22,7 +22,7 @@ enum Target {
     NewLight,
 }
 
-impl BulbsPage {
+impl DevicesPage {
     /// Smart Life bulbs are never found by searching alone: say so wherever
     /// the list is, until some have been imported.
     fn tuya_hint(&self, cx: &App) -> bool {

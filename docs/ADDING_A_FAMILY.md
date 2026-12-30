@@ -21,7 +21,7 @@ has no type to repeat there, only its brand name and its words.
 | `device/<family>.rs` | Protocol, stream, power, discovery, tests |
 | `device/mod.rs` | `pub mod`, a `DeviceKind` variant, `family()`, `is_ready()`, the `Debug` impl, `open_stream`, `interval_of`, `set_power`, `discover` |
 | `lib.rs` (core) | The family in the crate doc's family list |
-| `crates/lueur-gpui/src/views/bulbs/brands.rs` | The brand name in `family_name()` |
+| `crates/lueur-gpui/src/views/devices/brands.rs` | The brand name in `family_name()` |
 | `locales/en.json`, `locales/fr.json` | `first_text`, `tip_5`, and any family-specific hint, in both |
 | `README.md` | A row in *Supported bulbs*, "not yet tested on hardware" until it is |
 | `docs/DEVELOPMENT.md` | The family in the `device/` line of the architecture |
@@ -430,7 +430,7 @@ DEVELOPMENT.md):
   one.
 - **The interface**: a `pair_<family>` hint in `locales/en.json` and
   `locales/fr.json`, and the family's branch in
-  `crates/lueur-gpui/src/views/bulbs/pairing.rs`, which today tells Hue
+  `crates/lueur-gpui/src/views/devices/pairing.rs`, which today tells Hue
   from Nanoleaf (`Pairing::hue()`) to pick the hint and the words around
   it.
 
@@ -471,11 +471,17 @@ certificate, `bond.rs` a gesture on the hub.
   `read` and `send` to the matches there. The compiler names the rest.
 - A position is a percentage where 100 is open and 0 is closed, whatever
   the family counts: turn it over with `flip` if need be.
+- Sharing with another computer checks every curtain that comes in: say in
+  `clean_cover` (`crates/lueur-shell/src/share.rs`) what makes the family's
+  fit to keep.
+- A favourite position the motor keeps itself goes in the state's `preset`,
+  and `CoverCommand::Favorite` goes to it. Without one Lueur keeps the
+  position, and there is nothing to write.
 - List only what lets daylight into a room. Gates, garage doors, awnings and
   windows are left out in the parser, with a test, since *Close all* must
   never reach them.
 - Nothing moves a motor but the user: no effect, timer or search may send a
   command.
 - Its name goes in `family_name` in `crates/lueur-gpui/src/covers.rs`, how it
-  is paired in `how_key` in `views/bulbs/covers.rs`, and what it needs in the
+  is paired in `how_key` in `views/devices/covers.rs`, and what it needs in the
   `cover_tip_` strings and the README's table.

@@ -503,7 +503,7 @@ and disc), what it does now, and, for the whole room, one line saying a
 light can be set alone. Settings go to one light or to all of them, as on
 the bulbs' own apps: a handful picked by hand was not understood. With a
 single light there is nothing to open, and its name stands alone. The
-Bulbs page
+Devices page
 shows the room's lights as the same cards, one per row, with the bulb each
 one has and its name to change in place.
 

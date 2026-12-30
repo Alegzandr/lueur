@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io;
 
 pub const ID_PREFIX: &str = "tuya:";
 
@@ -52,15 +53,18 @@ impl CoverDps {
     }
 
     /// What to write for `command`.
-    pub fn command(&self, command: CoverCommand) -> Value {
+    pub fn command(&self, command: CoverCommand) -> io::Result<Value> {
         let word = |w: &str| json!({ self.control.to_string(): w });
-        match (command, self.target) {
+        Ok(match (command, self.target) {
             (CoverCommand::Open, _) => word("open"),
             (CoverCommand::Close, _) => word("close"),
             (CoverCommand::Stop, _) => word("stop"),
             (CoverCommand::Position(p), Some(target)) => json!({ target.to_string(): flip(p) }),
             (CoverCommand::Position(p), None) => word(if p >= 50 { "open" } else { "close" }),
-        }
+            (CoverCommand::Favorite | CoverCommand::KeepFavorite(_), _) => {
+                return Err(super::no_preset());
+            }
+        })
     }
 
     /// Where the motor stands, from its status. One that keeps no state of
@@ -73,6 +77,7 @@ impl CoverDps {
         CoverState {
             position: at(self.current).or_else(|| at(self.target)).map(flip),
             moving: false,
+            preset: None,
         }
     }
 }
@@ -128,8 +133,14 @@ mod tests {
     #[test]
     fn positions_are_sent_as_closing() {
         let dps = CoverDps::default();
-        assert_eq!(dps.command(CoverCommand::Open), json!({ "1": "open" }));
-        assert_eq!(dps.command(CoverCommand::Position(80)), json!({ "2": 20 }));
+        assert_eq!(
+            dps.command(CoverCommand::Open).unwrap(),
+            json!({ "1": "open" })
+        );
+        assert_eq!(
+            dps.command(CoverCommand::Position(80)).unwrap(),
+            json!({ "2": 20 })
+        );
         assert_eq!(dps.state(&json!({ "2": 0, "3": 25 })).position, Some(75));
         assert_eq!(dps.state(&json!({ "2": 10 })).position, Some(90));
         assert_eq!(dps.state(&json!({})).position, None);

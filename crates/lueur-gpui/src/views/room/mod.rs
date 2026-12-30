@@ -5,7 +5,7 @@
 //! The plan is drawn in [`draw`], the list and the inspector in
 //! [`inspector`]; the arithmetic both use is in [`plan`] and the undo
 //! history in [`history`]. What is picked lives in two places: a light in
-//! the shared [`Lueur::selected_light`] (the Bulbs page links to it), the
+//! the shared [`Lueur::selected_light`] (the Devices page links to it), the
 //! screen or a corner only here.
 
 mod colors;

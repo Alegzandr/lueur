@@ -1,5 +1,5 @@
-//! The Bulbs page: what the network
-//! offers on one side, the room's lights on the other, and above them the
+//! The Devices page: what the network offers on one side, bulbs and curtains,
+//! the room's lights and curtains on the other, and above them the
 //! pairing of a bridge, the Smart Life sign-in and the check of devices
 //! nothing vouches for.
 //!
@@ -21,7 +21,7 @@ use crate::state::{Lueur, View};
 use crate::theme::{size, theme};
 use crate::ui::{self, SmoothScroll, TextInput};
 use controls::{Look, btn, spinner};
-use covers::CoversPanel;
+use covers::CoverDevices;
 use gpui::{
     AnyElement, AsyncApp, Context, Entity, FocusHandle, IntoElement, Render, Role, SharedString,
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
@@ -36,14 +36,14 @@ use std::time::Duration;
 /// How long a search listens, unless said otherwise.
 const SEARCH_MS: u64 = 3000;
 
-pub struct BulbsPage {
+pub struct DevicesPage {
     lueur: Entity<Lueur>,
+    /// The curtains and shutters, found and of the room.
+    covers: Entity<CoverDevices>,
     /// The bulbs the last search found.
     discovered: Vec<DiscoveredDevice>,
     scanning: bool,
     has_scanned: bool,
-    /// The curtains and shutters: their own search, pairing and list.
-    covers: Entity<CoversPanel>,
     pairing: Option<Pairing>,
     /// Bumped by every pairing started or cancelled, so an older one still
     /// waiting on the device knows to stop.
@@ -79,24 +79,27 @@ pub struct BulbsPage {
     _subs: Vec<Subscription>,
 }
 
-impl BulbsPage {
+impl DevicesPage {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lueur = super::watch(cx);
         // First visit: look straight away rather than greeting with an
         // empty list.
         let first_visit = cx.observe(&lueur, |this: &mut Self, lueur, cx| {
-            if lueur.read(cx).view == View::Bulbs && !this.has_scanned && !this.scanning {
+            if lueur.read(cx).view == View::Devices && !this.has_scanned && !this.scanning {
                 this.scan(SEARCH_MS, false, cx);
             }
             this.note_unverified(cx);
         });
+        let covers = cx.new(CoverDevices::new);
+        // Its parts are drawn among this page's.
+        let theirs = cx.observe(&covers, |_, _, cx| cx.notify());
         let (code_input, code_sub) = Self::new_code_input(cx);
-        let mut page = BulbsPage {
+        let mut page = DevicesPage {
             lueur: lueur.clone(),
+            covers,
             discovered: Vec::new(),
             scanning: false,
             has_scanned: false,
-            covers: cx.new(|cx| CoversPanel::new(lueur.clone(), cx)),
             pairing: None,
             pair_run: 0,
             tuya: None,
@@ -115,16 +118,13 @@ impl BulbsPage {
             handles: HashMap::new(),
             focus_next: None,
             _ticker: None,
-            _subs: vec![first_visit],
+            _subs: vec![first_visit, theirs],
         };
-        // Bound bulbs, and curtains, may have moved since the last launch: a quiet search
+        // Bound bulbs may have moved since the last launch: a quiet search
         // finds them at their new address before any light is set.
         let (bound, shown) = {
             let l = lueur.read(cx);
-            (
-                !l.config.bindings.is_empty() || !l.config.covers.is_empty(),
-                l.view == View::Bulbs,
-            )
+            (!l.config.bindings.is_empty(), l.view == View::Devices)
         };
         if bound || shown {
             page.scan(SEARCH_MS, !shown, cx);
@@ -183,9 +183,6 @@ impl BulbsPage {
         cx: &mut Context<Self>,
     ) {
         self.scanning = false;
-        // After the bulbs rather than with them: a Smart Life device takes
-        // one connection at a time.
-        self.covers.update(cx, |c, cx| c.search(quiet, cx));
         let found = match result {
             Ok(found) => found,
             Err(e) => {
@@ -277,6 +274,13 @@ impl BulbsPage {
             .collect()
     }
 
+    /// Whether a Smart Life sign-in or import is under way.
+    fn tuya_busy(&self) -> bool {
+        self.tuya
+            .as_ref()
+            .is_some_and(|tu| !matches!(tu, Tuya::Done { .. }))
+    }
+
     /// What the page reads out as the pairing or the import moves on.
     fn said(&self, cx: &gpui::App) -> SharedString {
         if let Some(p) = &self.pairing {
@@ -320,10 +324,7 @@ impl BulbsPage {
                 },
             )
         });
-        let tuya_busy = self
-            .tuya
-            .as_ref()
-            .is_some_and(|tu| !matches!(tu, Tuya::Done { .. }));
+        let tuya_busy = self.tuya_busy();
         let tuya = btn(
             "tuya-open",
             t(cx, "tuya_open"),
@@ -335,9 +336,10 @@ impl BulbsPage {
             cx.listener(|this, _, window, cx| this.open_tuya(window, cx)),
         )
         .tooltip(ui::tip(t(cx, "tuya_open_tip")));
+        let searching = self.scanning || self.lueur.read(cx).covers.searching;
         let search_label = t(
             cx,
-            if self.scanning {
+            if searching {
                 "searching"
             } else if self.has_scanned {
                 "search_again"
@@ -354,11 +356,13 @@ impl BulbsPage {
                 Look::Primary
             },
             false,
-            self.scanning,
-            self.scanning
-                .then(|| spinner("search-spin", 12.0, theme.text_3, cx.reduce_motion())),
+            searching,
+            searching.then(|| spinner("search-spin", 12.0, theme.text_3, cx.reduce_motion())),
             &theme,
-            cx.listener(|this, _, _, cx| this.scan(SEARCH_MS, false, cx)),
+            cx.listener(|this, _, _, cx| {
+                this.scan(SEARCH_MS, false, cx);
+                this.covers.update(cx, |c, cx| c.search(cx));
+            }),
         );
         div()
             .flex()
@@ -368,7 +372,7 @@ impl BulbsPage {
             .min_h(px(34.0))
             .child(div().track_focus(&page_head).child(ui::page_title(
                 "page-title",
-                t(cx, "nav_bulbs"),
+                t(cx, "nav_devices"),
                 &theme,
             )))
             .child(
@@ -386,7 +390,7 @@ impl BulbsPage {
 /// Search the network from a task: after the search already running when
 /// `wait`, else not at all while one runs. False once the page is gone.
 async fn scan(
-    this: &WeakEntity<BulbsPage>,
+    this: &WeakEntity<DevicesPage>,
     cx: &mut AsyncApp,
     timeout_ms: u64,
     quiet: bool,
@@ -420,12 +424,21 @@ async fn scan(
     this.update(cx, |p, cx| p.found(result, quiet, cx)).is_ok()
 }
 
-impl Render for BulbsPage {
+impl Render for DevicesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A curtain asked for the Smart Life sign-in.
+        if self
+            .lueur
+            .update(cx, |l, _| std::mem::take(&mut l.tuya_asked))
+            && !self.tuya_busy()
+        {
+            self.open_tuya(window, cx);
+        }
         let has_lights = !self.lueur.read(cx).config.room.lights.is_empty();
-        // Side by side once the room has lights and the window is wide
+        // Side by side once the room has something and the window is wide
         // enough for two columns; before that, the network alone.
-        let two_cols = has_lights && window.viewport_size().width >= px(1200.0);
+        let has_covers = !self.lueur.read(cx).config.covers.is_empty();
+        let two_cols = (has_lights || has_covers) && window.viewport_size().width >= px(1200.0);
         let said = self.said(cx);
         let header = self.header(cx);
         let check = self.device_check(cx);
@@ -433,20 +446,47 @@ impl Render for BulbsPage {
         let tuya = self.tuya_panel(cx);
         let network = self.network_column(cx);
         let lights = has_lights.then(|| self.lights_column(cx));
+        let (their_network, their_room) = {
+            let theme = *theme(cx);
+            self.covers.update(cx, |c, cx| {
+                c.settle(window, cx);
+                let network = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(size::S6))
+                    .child(c.network(&theme, cx))
+                    .child(ui::card(&theme).child(c.help(&theme, cx)));
+                (network, c.room(&theme, cx))
+            })
+        };
+        let network = div()
+            .flex()
+            .flex_col()
+            .gap(px(size::S6))
+            .child(network)
+            .child(their_network);
+        let own = (has_lights || has_covers).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(size::S6))
+                .children(lights)
+                .children(their_room)
+        });
         let columns = if two_cols {
             div()
                 .flex()
                 .items_start()
                 .gap(px(36.0))
                 .child(div().flex_1().min_w_0().child(network))
-                .children(lights.map(|c| div().flex_1().min_w_0().child(c)))
+                .children(own.map(|c| div().flex_1().min_w_0().child(c)))
         } else {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(size::S6))
                 .child(network)
-                .children(lights)
+                .children(own)
         };
         // The keyboard goes where the page sent it, now that the place it
         // goes to has its handle.
@@ -461,7 +501,11 @@ impl Render for BulbsPage {
             .flex_1()
             .w_0()
             .min_w_0()
-            .max_w(px(if has_lights { 1240.0 } else { 820.0 }))
+            .max_w(px(if has_lights || has_covers {
+                1240.0
+            } else {
+                820.0
+            }))
             .flex()
             .flex_col()
             .gap(px(size::S6))
@@ -484,8 +528,7 @@ impl Render for BulbsPage {
             .children(check)
             .children(pairing)
             .children(tuya)
-            .child(columns)
-            .child(self.covers.clone());
+            .child(columns);
         div().flex().justify_center().child(page)
     }
 }

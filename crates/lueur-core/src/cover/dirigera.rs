@@ -156,6 +156,7 @@ fn device(hub: &CoverHub, d: &Value) -> Option<Seen> {
             port: hub.port,
             kind: CoverKind::Dirigera { device: id },
             positionable: true,
+            favorite: None,
         },
         state: CoverState {
             // The hub keeps a blind's last level while it is out of reach.
@@ -165,6 +166,7 @@ fn device(hub: &CoverHub, d: &Value) -> Option<Seen> {
                 .and_then(percent)
                 .map(flip),
             moving: !state.is_empty() && state != "stopped",
+            preset: None,
         },
     })
 }
@@ -175,18 +177,19 @@ pub(super) fn send(hub: &CoverHub, cover: &Cover, command: CoverCommand) -> io::
     };
     debug_assert!(parse_pin(&hub.cert).is_some());
     let path = format!("/v1/devices/{}", safe(device)?);
-    hub.pinned("PATCH", &path, Some(&patch(command)), &[])
+    hub.pinned("PATCH", &path, Some(&patch(command)?), &[])
         .map(drop)
 }
 
-fn patch(command: CoverCommand) -> Value {
+fn patch(command: CoverCommand) -> io::Result<Value> {
     let to = |open: u8| json!([{ "attributes": { "blindsTargetLevel": flip(open) } }]);
-    match command {
+    Ok(match command {
         CoverCommand::Open => to(100),
         CoverCommand::Close => to(0),
         CoverCommand::Position(p) => to(p),
         CoverCommand::Stop => json!([{ "attributes": { "blindsState": "stopped" } }]),
-    }
+        CoverCommand::Favorite | CoverCommand::KeepFavorite(_) => return Err(super::no_preset()),
+    })
 }
 
 #[cfg(test)]
@@ -208,7 +211,8 @@ mod tests {
             seen.state,
             CoverState {
                 position: Some(75),
-                moving: false
+                moving: false,
+                preset: None,
             }
         );
         d["isReachable"] = json!(false);
@@ -221,15 +225,15 @@ mod tests {
     #[test]
     fn levels_are_sent_as_closing() {
         assert_eq!(
-            patch(CoverCommand::Position(80)),
+            patch(CoverCommand::Position(80)).unwrap(),
             json!([{ "attributes": { "blindsTargetLevel": 20 } }])
         );
         assert_eq!(
-            patch(CoverCommand::Open),
+            patch(CoverCommand::Open).unwrap(),
             json!([{ "attributes": { "blindsTargetLevel": 0 } }])
         );
         assert_eq!(
-            patch(CoverCommand::Stop),
+            patch(CoverCommand::Stop).unwrap(),
             json!([{ "attributes": { "blindsState": "stopped" } }])
         );
     }

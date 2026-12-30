@@ -12,7 +12,6 @@
 mod actions;
 mod backdrop;
 mod controls;
-mod covers;
 mod glow;
 mod lights;
 mod model;
@@ -21,8 +20,6 @@ mod scenes;
 mod sleep;
 mod target;
 mod tune;
-
-pub(crate) use covers::{cover_buttons, cover_mark};
 
 use crate::i18n::t;
 use crate::state::{Lueur, View};
@@ -51,7 +48,7 @@ const HEADING_ABOVE: f32 = size::S6;
 const HEADING_BELOW: f32 = size::S3;
 
 /// The light a lit bulb casts on its own card, for the other pages that show
-/// a light as a card (the Bulbs page).
+/// a light as a card (the Devices page).
 pub(crate) fn light_wash(l: &crate::state::Lueur, id: &str) -> Option<gpui::Div> {
     controls::light_wash(&model::Room::of(l), id, 0.0)
 }
@@ -317,7 +314,7 @@ impl LightingPage {
                             .when(!disabled, |b| {
                                 b.on_click(move |_, _, cx| {
                                     lueur.update(cx, |l, cx| match i {
-                                        0 => l.show(View::Bulbs, cx),
+                                        0 => l.show(View::Devices, cx),
                                         1 => l.show(View::Room, cx),
                                         _ => l.choose_mode("ambilight", cx),
                                     })
@@ -385,7 +382,6 @@ impl Render for LightingPage {
         let head = self.head(&theme, cx);
         let setup = self.setup(&theme, cx);
         let lights = self.lights(left_w, &theme, window, cx);
-        let covers = self.covers(left_w, &theme, window, cx);
         let scenes = (bound > 0).then(|| self.scenes(left_w, &theme, window, cx));
         let side = (bound > 0).then(|| {
             div()
@@ -405,8 +401,7 @@ impl Render for LightingPage {
             .gap(px(HEADING_ABOVE))
             .when(two, |d| d.w(px(left_w)).flex_none())
             .children(scenes)
-            .child(lights)
-            .children(covers);
+            .child(lights);
         div()
             .relative()
             .w_full()

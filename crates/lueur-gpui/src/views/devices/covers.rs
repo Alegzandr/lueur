@@ -1,21 +1,23 @@
-//! The curtains and shutters on the Bulbs page: those of the room, which can
-//! be tried, renamed and removed here, those the network offers, and the
-//! hubs waiting to be paired, each with what its brand asks for.
+//! The curtains and shutters on the Devices page: those the network offers,
+//! the hubs waiting to be paired, each with what its brand asks for, and
+//! those of the room, renamed and removed here. They are moved from the
+//! Curtains page.
 //!
-//! An entity of its own, so its search and its pairing leave the bulbs'
-//! alone. It searches when the page does.
+//! What a search found and where the curtains stand live in the app's
+//! [`Lueur`] (`crate::covers`); this keeps the pairing under way and the name
+//! being typed. The page holds it and draws its parts among its own.
 
 use super::actions::MAX_LIGHT_NAME;
 use super::controls::{Look, btn, disclosure, group_head, icon_btn, note, spinner};
-use crate::covers::{doing_text, family_name, name_or_number};
+use crate::covers::{Doing, family_name, name_or_number};
 use crate::i18n::{error_text, fill, t};
-use crate::state::{Lueur, model};
-use crate::theme::{Theme, size, theme};
+use crate::state::{Lueur, View, model};
+use crate::theme::{Theme, size};
 use crate::ui::{self, InputEvent, TextInput};
-use crate::views::lighting::{cover_buttons, cover_mark};
+use crate::views::covers::cover_mark;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    Render, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use lueur_core::cover::{Cover, CoverHub, Family, Pairing};
 use lueur_shell::error::AppError;
@@ -24,8 +26,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// How long a search listens.
-const SEARCH_MS: u64 = 3000;
 /// How long a hub waits for its button to be pressed.
 const BUTTON_WINDOW: Duration = Duration::from_secs(30);
 /// How long a hub is given to be unplugged, plugged back in and started.
@@ -59,19 +59,16 @@ struct Renaming {
     _subs: Vec<Subscription>,
 }
 
-pub struct CoversPanel {
+pub(super) struct CoverDevices {
     lueur: Entity<Lueur>,
-    /// What the last search found, those of the room included.
-    found: Vec<Cover>,
-    waiting: Vec<CoverHub>,
-    searching: bool,
-    searched: bool,
     joining: Option<Joining>,
     /// Bumped by every pairing started or cancelled, so an older one still
     /// waiting on its hub knows to stop.
     run: u64,
     renaming: Option<Renaming>,
-    help_open: bool,
+    /// The help, opened or closed by hand; until then it opens by itself when
+    /// a search found nothing.
+    help_open: Option<bool>,
     /// Places the keyboard is sent to, by name.
     handles: HashMap<String, FocusHandle>,
     focus_next: Option<String>,
@@ -84,23 +81,34 @@ fn key(what: &str, id: &str) -> ElementId {
     ElementId::Name(format!("{what}-{id}").into())
 }
 
-impl CoversPanel {
-    pub fn new(lueur: Entity<Lueur>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&lueur, |_, _, cx| cx.notify());
-        CoversPanel {
+impl CoverDevices {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        let lueur = crate::views::watch(cx);
+        // First visit: look straight away rather than greeting with an
+        // empty list.
+        let first_visit = cx.observe(&lueur, |this: &mut Self, lueur, cx| {
+            let l = lueur.read(cx);
+            if l.view == View::Devices && !l.covers.searched && !l.covers.searching {
+                this.search(cx);
+            }
+        });
+        // Those of the room may have moved since the last launch.
+        lueur.update(cx, |l, cx| {
+            let shown = l.view == View::Devices;
+            if shown || !l.config.covers.is_empty() {
+                l.search_covers(!shown, cx);
+            }
+        });
+        CoverDevices {
             lueur,
-            found: Vec::new(),
-            waiting: Vec::new(),
-            searching: false,
-            searched: false,
             joining: None,
             run: 0,
             renaming: None,
-            help_open: false,
+            help_open: None,
             handles: HashMap::new(),
             focus_next: None,
             _ticker: None,
-            _sub: sub,
+            _sub: first_visit,
         }
     }
 
@@ -111,40 +119,17 @@ impl CoversPanel {
             .clone()
     }
 
-    /// Look for covers and hubs. `quiet` keeps a failure of the search at
-    /// launch from showing.
-    pub fn search(&mut self, quiet: bool, cx: &mut Context<Self>) {
-        if self.searching {
-            return;
-        }
-        self.searching = true;
-        cx.notify();
-        let shell = self.lueur.read(cx).shell.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { service::discover_covers(&shell, Some(SEARCH_MS)) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.searching = false;
-                this.searched = true;
-                match result {
-                    Ok(found) => {
-                        this.found = found.covers;
-                        this.waiting = found.waiting;
-                        this.lueur.update(cx, |l, cx| {
-                            l.note_covers(found.states, cx);
-                            // Those of the room may answer elsewhere now.
-                            l.reload_config(cx);
-                        });
-                    }
-                    Err(e) if !quiet => this.lueur.update(cx, |l, cx| l.fail(&e, cx)),
-                    Err(e) => log::warn!("cannot search for covers: {e}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+    /// Look for curtains and hubs.
+    pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+        self.lueur.update(cx, |l, cx| l.search_covers(false, cx));
+    }
+
+    /// The page's Smart Life sign-in brings the bulbs and the curtains.
+    fn ask_tuya(&mut self, cx: &mut Context<Self>) {
+        self.lueur.update(cx, |l, cx| {
+            l.tuya_asked = true;
+            l.show(View::Devices, cx);
+        });
     }
 
     /// Start pairing `hub`: its field, or the wait for a gesture.
@@ -244,8 +229,10 @@ impl CoversPanel {
                         p.joining = None;
                         p.focus_next = Some("head".into());
                         // Its covers now show up.
-                        p.waiting.retain(|h| h.id != hub.id);
-                        p.search(false, cx);
+                        p.lueur.update(cx, |l, cx| {
+                            l.covers.waiting.retain(|h| h.id != hub.id);
+                            l.search_covers(false, cx);
+                        });
                     }
                     Err(e) => {
                         if let Some(j) = &mut p.joining {
@@ -407,25 +394,15 @@ impl CoversPanel {
             .child(name)
     }
 
-    /// A cover of the room.
-    fn own_row(
-        &mut self,
-        first: bool,
-        cover: &Cover,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let l = self.lueur.read(cx);
-        let doing = doing_text(l.lang(), l.covers.doing(&cover.id));
-        let opening = l.covers.opening(&cover.id);
-        let meta = format!("{doing}, {}", family_name(cover.kind.family()));
+    /// The name on its line, a field once chosen.
+    fn card_name(&mut self, cover: &Cover, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let editing = self
             .renaming
             .as_ref()
             .filter(|r| r.id == cover.id)
             .map(|r| r.input.clone());
         let focus = self.handle(&format!("name-{}", cover.id), true, cx);
-        let name: AnyElement = match editing {
+        match editing {
             Some(input) => div().ml(px(-9.0)).child(input).into_any_element(),
             // Plain text until it is pointed at or chosen, then a field, as
             // a light's name.
@@ -452,33 +429,7 @@ impl CoversPanel {
                     }))
                     .into_any_element()
             }
-        };
-        let what = t(cx, "remove_cover");
-        let label = fill(
-            &t(cx, "labelled"),
-            &[("name", &cover.name), ("what", &what)],
-        );
-        let id = cover.id.clone();
-        self.row(first, theme)
-            .child(cover_mark(opening, theme))
-            .child(Self::words(name, meta.into(), theme))
-            .child(cover_buttons(
-                &self.lueur,
-                &cover.id,
-                &cover.name,
-                theme,
-                cx,
-            ))
-            .child(icon_btn(
-                key("cover-remove", &cover.id),
-                "trash",
-                label.into(),
-                what,
-                Look::Danger,
-                theme,
-                cx.listener(move |this, _, _, cx| this.remove(&id, cx)),
-            ))
-            .into_any_element()
+        }
     }
 
     /// A cover the network offers.
@@ -492,7 +443,7 @@ impl CoversPanel {
     ) -> AnyElement {
         let mut meta = family_name(cover.kind.family()).to_string();
         // TaHoma's is the English name of a class, not of a product.
-        if !cover.model.is_empty() && cover.kind.family() != Family::Somfy {
+        if !cover.model.is_empty() && cover.model != meta && cover.kind.family() != Family::Somfy {
             meta = format!("{meta}, {}", cover.model);
         }
         let add = t(cx, "add");
@@ -706,8 +657,13 @@ impl CoversPanel {
     }
 
     /// Which curtains work, and what each brand needs first.
-    fn help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.help_open;
+    pub(super) fn help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (searched, empty) = {
+            let c = &self.lueur.read(cx).covers;
+            let empty = c.found.is_empty() && c.waiting.is_empty();
+            (c.searched && !c.searching, empty)
+        };
+        let open = self.help_open.unwrap_or(searched && empty);
         let items = [
             "cover_tip_somfy",
             "cover_tip_motion",
@@ -731,8 +687,6 @@ impl CoversPanel {
                 .child(div().flex_1().min_w_0().child(t(cx, k)))
         });
         div()
-            .border_t_1()
-            .border_color(theme.separator)
             .child(
                 div().px(px(size::S4)).py(px(size::S3)).child(
                     disclosure(
@@ -740,8 +694,8 @@ impl CoversPanel {
                         t(cx, "covers_help"),
                         open,
                         theme,
-                        cx.listener(|this, _, _, cx| {
-                            this.help_open = !this.help_open;
+                        cx.listener(move |this, _, _, cx| {
+                            this.help_open = Some(!open);
                             cx.notify();
                         }),
                     )
@@ -787,43 +741,55 @@ fn how_key(family: Family) -> &'static str {
     }
 }
 
-impl Render for CoversPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *theme(cx);
-        let head = self.handle("head", false, cx);
-        let (own, lang) = {
+impl CoverDevices {
+    /// What the network offers: hubs to pair, curtains to add, and which
+    /// ones work.
+    pub(super) fn network(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let own = self.lueur.read(cx).config.covers.clone();
+        let (found, waiting, searching, searched, lang) = {
             let l = self.lueur.read(cx);
-            (l.config.covers.clone(), l.lang())
+            let c = &l.covers;
+            (
+                c.found.clone(),
+                c.waiting.clone(),
+                c.searching,
+                c.searched,
+                l.lang(),
+            )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        for cover in &own {
-            let row = self.own_row(rows.is_empty(), cover, &theme, cx);
-            rows.push(row);
-        }
-        for hub in self.waiting.clone() {
-            let row = self.hub_row(rows.is_empty(), &hub, &theme, cx);
+        for hub in &waiting {
+            let row = self.hub_row(rows.is_empty(), hub, theme, cx);
             rows.push(row);
         }
         let mut taken: Vec<String> = own.iter().map(|c| c.name.clone()).collect();
-        for cover in self.found.clone() {
+        let mut fresh: Vec<Cover> = Vec::new();
+        for cover in &found {
             if own.iter().any(|c| c.id == cover.id) {
                 continue;
             }
             let name = name_or_number(lang, &cover.name, &taken);
             taken.push(name.clone());
-            let row = self.found_row(rows.is_empty(), &cover, name, &theme, cx);
+            fresh.push(Cover {
+                name: name.clone(),
+                ..cover.clone()
+            });
+            let row = self.found_row(rows.is_empty(), cover, name, theme, cx);
             rows.push(row);
         }
         if rows.is_empty() {
-            let text = if self.searching {
-                "covers_searching"
-            } else if self.searched {
-                "covers_none"
-            } else {
-                "covers_first"
+            let text = match (searching, searched) {
+                (true, _) => "covers_searching",
+                // All that answered is in the room already.
+                (_, true) if !found.is_empty() => "covers_no_more",
+                (_, true) => "covers_none",
+                _ => "covers_first",
             };
             rows.push(
                 div()
+                    .id("covers-empty")
+                    .role(Role::Status)
+                    .aria_label(t(cx, text))
                     .px(px(size::S4))
                     .py(px(size::S4))
                     .text_size(px(size::T_MD))
@@ -832,35 +798,136 @@ impl Render for CoversPanel {
                     .into_any_element(),
             );
         }
-        let busy = self.searching.then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(size::S2))
-                .child(spinner(
-                    "covers-spin",
-                    12.0,
-                    theme.text_3,
-                    cx.reduce_motion(),
-                ))
-                .child(note(t(cx, "searching"), &theme))
-                .into_any_element()
+        let all = (fresh.len() > 1).then(|| {
+            btn(
+                "covers-add-all",
+                t(cx, "add_all"),
+                Look::Default,
+                true,
+                false,
+                None,
+                theme,
+                cx.listener(move |this, _, _, cx| {
+                    this.focus_next = Some("head".into());
+                    let covers = fresh.clone();
+                    this.lueur.update(cx, |l, cx| l.add_covers(covers, cx));
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
         });
-        let help = self.help(&theme, cx);
-        // The keyboard goes where the panel sent it, now that the place it
-        // goes to has its handle.
+        div()
+            .child(group_head(
+                "covers-network",
+                t(cx, "covers_network"),
+                None,
+                all,
+                theme,
+            ))
+            .child(ui::card(theme).children(rows))
+            .into_any_element()
+    }
+
+    /// The curtains of the room, one line each, or nothing before the first.
+    pub(super) fn room(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let own = self.lueur.read(cx).config.covers.clone();
+        if own.is_empty() {
+            return None;
+        }
+        let head = self.handle("head", false, cx);
+        let lueur = self.lueur.clone();
+        let open = btn(
+            "covers-open-page",
+            t(cx, "share_open_covers"),
+            Look::Plain,
+            true,
+            false,
+            None,
+            theme,
+            move |_, _, cx| lueur.update(cx, |l, cx| l.show(View::Covers, cx)),
+        )
+        .into_any_element();
+        let rows: Vec<AnyElement> = own
+            .iter()
+            .enumerate()
+            .map(|(i, c)| self.own_row(i == 0, c, theme, cx))
+            .collect();
+        Some(
+            div()
+                .child(group_head(
+                    "covers-title",
+                    t(cx, "covers_room"),
+                    Some(&head),
+                    Some(open),
+                    theme,
+                ))
+                .child(ui::card(theme).children(rows))
+                .into_any_element(),
+        )
+    }
+
+    /// A cover of the room: its name to change, its brand, and what takes it
+    /// out.
+    fn own_row(
+        &mut self,
+        first: bool,
+        cover: &Cover,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let family = cover.kind.family();
+        let unlinked = self.lueur.read(cx).covers.doing(&cover.id) == Doing::Unlinked;
+        // One that came from another computer, or from a file, waits for its
+        // pairing here: its hub is offered among those of the network, its
+        // Smart Life key comes with the sign-in.
+        let meta: SharedString = if unlinked {
+            format!("{}, {}", t(cx, "cover_unlinked"), family_name(family)).into()
+        } else {
+            family_name(family).into()
+        };
+        let what = t(cx, "remove_cover");
+        let label = fill(
+            &t(cx, "labelled"),
+            &[("name", &cover.name), ("what", &what)],
+        );
+        let id = cover.id.clone();
+        let name = self.card_name(cover, theme, cx);
+        self.row(first, theme)
+            .id(key("cover-row", &cover.id))
+            .role(Role::Group)
+            .aria_label(SharedString::from(cover.name.clone()))
+            .child(cover_mark(None, theme))
+            .child(Self::words(name, meta, theme))
+            .when(unlinked && family == Family::Tuya, |d| {
+                d.child(btn(
+                    key("cover-tuya", &cover.id),
+                    t(cx, "tuya_open"),
+                    Look::Default,
+                    true,
+                    false,
+                    None,
+                    theme,
+                    cx.listener(|this, _, _, cx| this.ask_tuya(cx)),
+                ))
+            })
+            .child(icon_btn(
+                key("cover-remove", &cover.id),
+                "trash",
+                label.into(),
+                what,
+                Look::Danger,
+                theme,
+                cx.listener(move |this, _, _, cx| this.remove(&id, cx)),
+            ))
+            .into_any_element()
+    }
+
+    /// Put the keyboard where the last action sent it, now that the place it
+    /// goes to has its handle.
+    pub(super) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = self.focus_next.take() {
             let handle = self.handle(&key, false, cx);
             handle.focus(window, cx);
         }
-        div()
-            .child(group_head(
-                "covers-title",
-                t(cx, "covers"),
-                Some(&head),
-                busy,
-                &theme,
-            ))
-            .child(ui::card(&theme).children(rows).child(help))
     }
 }

@@ -6,8 +6,9 @@
 //! any. A bulb it does not have yet gets a new light, where new lights go.
 //! Kept apart from the page so it can be tested without a window.
 
-use crate::views::bulbs::actions::{MAX_LIGHT_NAME, fresh_positions, new_light};
+use crate::views::devices::actions::{MAX_LIGHT_NAME, fresh_positions, new_light};
 use lueur_core::config::{AppConfig, DeviceBinding};
+use lueur_core::cover::Cover;
 use lueur_core::device::DeviceKind;
 use lueur_shell::share::SharedBulb;
 
@@ -19,6 +20,10 @@ pub struct Merged {
     pub added: Vec<String>,
     /// How many lights already had their bulb and were brought up to date.
     pub updated: usize,
+    /// How many curtains the room did not have, and how many of those it had
+    /// took another name.
+    pub covers_added: usize,
+    pub covers_updated: usize,
 }
 
 /// Take the offered `bulbs` into `config`. `blank_name` names a new light
@@ -83,6 +88,26 @@ pub fn merge(
         config.room.lights.push(light);
     }
     merged
+}
+
+/// Give the curtains the room already has the names offered. Nothing else is
+/// taken: where one is and what it is reached by, a search here knows better
+/// than another computer. Returns how many changed.
+pub fn rename_known(config: &mut AppConfig, offered: &[Cover]) -> usize {
+    let mut renamed = 0;
+    for cover in &mut config.covers {
+        let name = offered
+            .iter()
+            .find(|o| o.id == cover.id)
+            .and_then(|o| clean(&o.name));
+        if let Some(name) = name
+            && name != cover.name
+        {
+            cover.name = name;
+            renamed += 1;
+        }
+    }
+    renamed
 }
 
 /// A name as a light may have it, or none when there is nothing to it.
@@ -169,8 +194,8 @@ mod tests {
         assert_eq!(
             m,
             Merged {
-                added: vec![],
-                updated: 1
+                updated: 1,
+                ..Merged::default()
             }
         );
         assert_eq!(c.room.lights.len(), 1);
@@ -304,6 +329,40 @@ mod tests {
         for light in &c.room.lights[1..] {
             assert!((light.pos.x - 100.0).hypot(light.pos.y - 200.0) > 1.0);
         }
+    }
+
+    #[test]
+    fn a_curtain_known_here_only_takes_its_new_name() {
+        use lueur_core::cover::CoverKind;
+        let cover = |id: &str, name: &str, ip: &str| Cover {
+            id: id.into(),
+            hub: "bond:ZZ1".into(),
+            name: name.into(),
+            model: String::new(),
+            ip: ip.into(),
+            port: 80,
+            kind: CoverKind::Bond {
+                device: "d1".into(),
+            },
+            positionable: true,
+            favorite: None,
+        };
+        let mut c = AppConfig {
+            covers: vec![
+                cover("bond:ZZ1:d1", "Store", "10.0.0.2"),
+                cover("bond:ZZ1:d2", "Baie", "10.0.0.2"),
+            ],
+            ..AppConfig::default()
+        };
+        let offered = [
+            cover("bond:ZZ1:d1", "Bureau", "10.0.0.66"),
+            cover("bond:ZZ1:d2", "  ", "10.0.0.66"),
+            cover("bond:ZZ1:d3", "Autre", "10.0.0.66"),
+        ];
+        assert_eq!(rename_known(&mut c, &offered), 1);
+        assert_eq!(c.covers[0], cover("bond:ZZ1:d1", "Bureau", "10.0.0.2"));
+        assert_eq!(c.covers[1], cover("bond:ZZ1:d2", "Baie", "10.0.0.2"));
+        assert_eq!(c.covers.len(), 2);
     }
 
     #[test]

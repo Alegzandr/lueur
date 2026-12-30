@@ -2,7 +2,8 @@
 //! the toasts over them.
 
 use crate::app::{
-    GoBulbs, GoLighting, GoRoom, GoSettings, GoShare, NextControl, PreviousControl, ToggleEffect,
+    GoCovers, GoDevices, GoLighting, GoRoom, GoSettings, GoShare, NextControl, PreviousControl,
+    ToggleEffect,
 };
 use crate::i18n::{self, t};
 use crate::state::{Lueur, Toast, View, model};
@@ -52,8 +53,9 @@ impl PageColumn {
     fn page(&self, cx: &App) -> AnyElement {
         match self.lueur.read(cx).view {
             View::Lighting => self.pages.lighting.clone().into_any_element(),
+            View::Covers => self.pages.covers.clone().into_any_element(),
             View::Room => self.pages.room.clone().into_any_element(),
-            View::Bulbs => self.pages.bulbs.clone().into_any_element(),
+            View::Devices => self.pages.devices.clone().into_any_element(),
             View::Share => self.pages.share.clone().into_any_element(),
             View::Settings => self.pages.settings.clone().into_any_element(),
         }
@@ -96,7 +98,7 @@ impl MainWindow {
     fn sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let l = self.lueur.read(cx);
         let current = l.view;
-        // Lights drawn in the room with no bulb yet, counted on Bulbs.
+        // Lights drawn in the room with no bulb yet, counted on Devices.
         let unbound = l
             .config
             .room
@@ -104,7 +106,7 @@ impl MainWindow {
             .iter()
             .filter(|light| l.config.binding_for(&light.id).is_none())
             .count();
-        // Offers of bulbs waiting for an answer, counted on Share.
+        // Offers waiting for an answer, counted on Share.
         let offers = l.share.offers.len();
         let mod_key = if cfg!(target_os = "macos") {
             "Meta"
@@ -119,7 +121,7 @@ impl MainWindow {
             // An offer waits on the user, so its count is amber; lights
             // without a bulb are only a count.
             let badge = match view {
-                View::Bulbs if unbound > 0 => Some((unbound, unbound_label.clone(), false)),
+                View::Devices if unbound > 0 => Some((unbound, unbound_label.clone(), false)),
                 View::Share if offers > 0 => Some((offers, offers_label.clone(), true)),
                 _ => None,
             };
@@ -438,8 +440,9 @@ impl Render for MainWindow {
             .track_focus(&self.focus)
             .key_context("Lueur")
             .on_action(cx.listener(|this, _: &GoLighting, _, cx| this.go(View::Lighting, cx)))
+            .on_action(cx.listener(|this, _: &GoCovers, _, cx| this.go(View::Covers, cx)))
             .on_action(cx.listener(|this, _: &GoRoom, _, cx| this.go(View::Room, cx)))
-            .on_action(cx.listener(|this, _: &GoBulbs, _, cx| this.go(View::Bulbs, cx)))
+            .on_action(cx.listener(|this, _: &GoDevices, _, cx| this.go(View::Devices, cx)))
             .on_action(cx.listener(|this, _: &GoShare, _, cx| this.go(View::Share, cx)))
             .on_action(cx.listener(|this, _: &GoSettings, _, cx| this.go(View::Settings, cx)))
             .on_action(cx.listener(|this, _: &ToggleEffect, _, cx| {

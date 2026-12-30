@@ -8,8 +8,8 @@
 //! Protocol: <https://docs-local.appbond.com/>
 
 use super::{
-    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Seen, TIMEOUT, checked, flip,
-    invalid, json, percent, safe, text,
+    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Preset, Seen, TIMEOUT, checked,
+    flip, invalid, json, percent, safe, text,
 };
 use crate::device::common;
 use crate::device::http::{self, Response, Trust};
@@ -99,12 +99,14 @@ fn ids(list: &Value) -> Vec<&str> {
 }
 
 fn shade(hub: &CoverHub, id: &str, info: &Value, state: &Value) -> Seen {
-    let positionable = info
-        .get("actions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|a| a.as_str() == Some("SetPosition"));
+    let takes = |name: &str| {
+        info.get("actions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|a| a.as_str() == Some(name))
+    };
+    let positionable = takes("SetPosition");
     // The bridge only sends: what it reports is what it last asked for.
     let position = state
         .get("position")
@@ -125,10 +127,13 @@ fn shade(hub: &CoverHub, id: &str, info: &Value, state: &Value) -> Seen {
             port: hub.port,
             kind: CoverKind::Bond { device: id.into() },
             positionable,
+            favorite: None,
         },
         state: CoverState {
             position,
             moving: false,
+            // Recorded with the shade's own remote.
+            preset: takes("Preset").then(Preset::default),
         },
     }
 }
@@ -137,18 +142,20 @@ pub(super) fn send(hub: &CoverHub, cover: &Cover, command: CoverCommand) -> io::
     let CoverKind::Bond { device } = &cover.kind else {
         return Err(invalid("not a Bond shade"));
     };
-    let (name, body) = action(command);
+    let (name, body) = action(command)?;
     let path = format!("/v2/devices/{}/actions/{name}", safe(device)?);
     call(hub, "PUT", &path, Some(&body)).map(drop)
 }
 
-fn action(command: CoverCommand) -> (&'static str, Value) {
-    match command {
+fn action(command: CoverCommand) -> io::Result<(&'static str, Value)> {
+    Ok(match command {
         CoverCommand::Open => ("Open", json!({})),
         CoverCommand::Close => ("Close", json!({})),
         CoverCommand::Stop => ("Hold", json!({})),
         CoverCommand::Position(p) => ("SetPosition", json!({ "argument": flip(p) })),
-    }
+        CoverCommand::Favorite => ("Preset", json!({})),
+        CoverCommand::KeepFavorite(_) => return Err(super::no_preset()),
+    })
 }
 
 #[cfg(test)]
@@ -184,13 +191,17 @@ mod tests {
         let seen = shade(&h, "aabb", &plain, &json!({ "open": 0 }));
         assert!(!seen.cover.positionable);
         assert_eq!(seen.state.position, Some(0));
+        assert_eq!(seen.state.preset, None);
+        let preset = json!({ "name": "Store", "type": "MS", "actions": ["Open", "Preset"] });
+        let seen = shade(&h, "aabb", &preset, &json!({ "open": 0 }));
+        assert_eq!(seen.state.preset, Some(Preset::default()));
     }
 
     #[test]
     fn stopping_is_holding() {
-        assert_eq!(action(CoverCommand::Stop).0, "Hold");
+        assert_eq!(action(CoverCommand::Stop).unwrap().0, "Hold");
         assert_eq!(
-            action(CoverCommand::Position(10)),
+            action(CoverCommand::Position(10)).unwrap(),
             ("SetPosition", json!({ "argument": 90 }))
         );
     }

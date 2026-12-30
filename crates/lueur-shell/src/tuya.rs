@@ -401,6 +401,11 @@ pub fn discover(
     if devices.is_empty() {
         return Vec::new();
     }
+    // The bulbs and the curtains are searched for apart, at launch at the
+    // same time. Both knock on every Tuya device, and one takes a single
+    // connection: they take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
     rt().block_on(async {
         // Broadcast announcements, where the firewall lets them through,
         // alongside the TCP sweep that works where it does not.

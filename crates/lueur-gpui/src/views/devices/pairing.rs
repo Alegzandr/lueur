@@ -2,7 +2,7 @@
 //! that imports Tuya bulbs, and the panels the page shows for them.
 
 use super::controls::{Look, btn, disclosure, group_head, note, spinner};
-use super::{BulbsPage, SEARCH_MS, actions};
+use super::{DevicesPage, SEARCH_MS, actions};
 use crate::i18n::{Lang, error_text, fill, t, tn};
 use crate::state::View;
 use crate::theme::{Theme, size, theme};
@@ -119,7 +119,7 @@ impl Pairing {
         self.device.kind.family() == "hue"
     }
 
-    pub fn said(&self, page: &BulbsPage, cx: &App) -> SharedString {
+    pub fn said(&self, page: &DevicesPage, cx: &App) -> SharedString {
         match &self.step {
             PairStep::Waiting => t(
                 cx,
@@ -140,7 +140,7 @@ impl Pairing {
 }
 
 impl Tuya {
-    pub fn said(&self, page: &BulbsPage, cx: &App) -> SharedString {
+    pub fn said(&self, page: &DevicesPage, cx: &App) -> SharedString {
         match self {
             Tuya::Adding => t(cx, "tuya_adding"),
             Tuya::Done {
@@ -157,7 +157,7 @@ impl Tuya {
     }
 }
 
-impl BulbsPage {
+impl DevicesPage {
     /// Pair with a Hue bridge or Nanoleaf controller: the page asks the
     /// user to press its button and counts down, while Lueur keeps asking
     /// the device for up to 30 seconds. The outcome stays on the page until
@@ -343,7 +343,7 @@ impl BulbsPage {
         let shell = self.lueur.read(cx).shell.clone();
         cx.spawn(async move |this, cx| {
             // Cancelled or replaced meanwhile, a failure is no longer news.
-            let failed = |e: AppError, this: &WeakEntity<BulbsPage>, cx: &mut AsyncApp| {
+            let failed = |e: AppError, this: &WeakEntity<DevicesPage>, cx: &mut AsyncApp| {
                 let _ = this.update(cx, |p, cx| {
                     if p.tuya_run == run {
                         p.tuya = Some(Tuya::Code { expired: false });
@@ -894,7 +894,7 @@ fn tuya_text() -> gpui::Div {
 /// duplicate them: the user is asked to pick instead, with a button to add
 /// them all anyway.
 async fn finish_import(
-    this: &WeakEntity<BulbsPage>,
+    this: &WeakEntity<DevicesPage>,
     cx: &mut AsyncApp,
     imported: TuyaImport,
     run: u64,
@@ -910,9 +910,14 @@ async fn finish_import(
     if !current.unwrap_or(false) {
         return;
     }
-    // The search for curtains follows the one for bulbs by itself.
-    if imported.bulbs + imported.covers > 0 {
+    if imported.bulbs > 0 {
         super::scan(this, cx, 6000, false, true).await;
+    }
+    if imported.covers > 0 {
+        // They show on their own page, one click away.
+        let _ = this.update(cx, |p, cx| {
+            p.lueur.update(cx, |l, cx| l.search_covers(false, cx));
+        });
     }
     let _ = this.update(cx, |p, cx| {
         if p.tuya_run != run {

@@ -19,7 +19,7 @@ use lueur_core::device::http::is_cert_mismatch;
 use lueur_core::device::{DeviceKind, Pairings, TuyaDevice};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A DIRIGERA hub forgets a pairing asked for a minute ago: another is asked
@@ -31,9 +31,38 @@ const CHALLENGE_LIFE: Duration = Duration::from_secs(50);
 #[derive(Default)]
 pub struct Challenges(Mutex<HashMap<String, (Instant, dirigera::Challenge)>>);
 
+/// How often a command goes out again to a Tuya motor that turned the
+/// connection down, and how long it waits in between. It takes one at a time,
+/// and a search knocks on it too.
+const TUYA_TRIES: usize = 3;
+const TUYA_GAP: Duration = Duration::from_millis(500);
+/// How long a motor is given to let go of a connection just closed.
+const TUYA_REST: Duration = Duration::from_millis(100);
+
 /// A Tuya motor takes one connection at a time: asking where it stands and
-/// moving it take turns.
-static TUYA_TURN: Mutex<()> = Mutex::new(());
+/// moving it take turns, each motor on its own, so stopping one never waits
+/// on another that is off.
+static TUYA_TURNS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
+/// Talk to the Tuya motor `id` when its turn comes, up to `tries` times.
+fn tuya_turn<T>(id: &str, tries: usize, talk: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let turn = {
+        let mut turns = TUYA_TURNS.lock().unwrap_or_else(|p| p.into_inner());
+        Arc::clone(turns.entry(id.to_string()).or_default())
+    };
+    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+    let mut result = talk();
+    for _ in 1..tries {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(TUYA_GAP);
+        result = talk();
+    }
+    // The next one would find the connection still taken.
+    std::thread::sleep(TUYA_REST);
+    result
+}
 
 /// What a search found, for the interface: no credential in it.
 #[derive(Debug, Clone, Default)]
@@ -81,7 +110,6 @@ fn tuya_search(timeout: Duration, pairings: &Pairings, known: &[Cover]) -> Vec<C
     if pairings.tuya_covers.is_empty() {
         return Vec::new();
     }
-    let _turn = TUYA_TURN.lock();
     // The search only needs an id and a key, whatever the device.
     let devices: Vec<TuyaDevice> = pairings
         .tuya_covers
@@ -121,6 +149,7 @@ fn tuya_search(timeout: Duration, pairings: &Pairings, known: &[Cover]) -> Vec<C
                 port: d.port,
                 kind: CoverKind::Tuya { version },
                 positionable: motor.dps.target.is_some(),
+                favorite: None,
             })
         })
         .collect()
@@ -149,8 +178,9 @@ fn follow(cfg: &mut AppConfig, found: &[Cover], moved: &[CoverHub]) -> bool {
             continue;
         };
         let next = Cover {
-            // The name is the user's.
+            // The name and the favourite are the user's.
             name: cover.name.clone(),
+            favorite: cover.favorite,
             // A radio motor that has not said where it is since its bridge
             // started does not lose its positions for that.
             positionable: cover.positionable || seen.positionable,
@@ -292,7 +322,9 @@ fn version_of(cover: &Cover) -> &str {
     }
 }
 
-/// Send each cover named its command. The hubs are reached all at once, and
+/// Send each cover named its command. One not linked to this computer is left
+/// out, unless none of them is: its card says what it waits for, and it is
+/// no reason for "close all" to fail each time. The hubs are reached all at once, and
 /// one that does not answer leaves the others their turn; the covers that
 /// did not move are named in the result.
 pub fn send(state: &AppState, moves: &[(String, CoverCommand)]) -> AppResult<PowerResult> {
@@ -309,6 +341,13 @@ pub fn send(state: &AppState, moves: &[(String, CoverCommand)]) -> AppResult<Pow
     };
     if moves.is_empty() {
         return Err(AppError::new("no_covers"));
+    }
+    let (moves, unlinked): (Vec<_>, Vec<_>) = moves
+        .into_iter()
+        .partition(|(c, _)| route(c, &pairings).is_some());
+    if moves.is_empty() {
+        let names: Vec<String> = unlinked.into_iter().map(|(c, _)| c.name).collect();
+        return Err(AppError::new("cover_unlinked").subject(names.join(", ")));
     }
     let names: Vec<(String, String)> = moves
         .iter()
@@ -360,18 +399,19 @@ fn send_group(group: &[(Cover, CoverCommand)], pairings: &Pairings) -> Vec<(Stri
     match route(first, pairings) {
         Some(Route::Hub(hub)) => cover::send(&hub, group),
         // A Tuya motor is its own hub, so it is alone in its group.
-        Some(Route::Tuya { id, key, dps }) => {
-            let _turn = TUYA_TURN.lock();
-            group
-                .iter()
-                .filter_map(|(c, command)| {
-                    let value = dps.command(command.for_cover(c));
-                    tuya::write_dps(&id, &key, &c.ip, version_of(c), value)
-                        .err()
-                        .map(|e| (c.id.clone(), e))
-                })
-                .collect()
-        }
+        Some(Route::Tuya { id, key, dps }) => group
+            .iter()
+            .filter_map(|(c, command)| {
+                dps.command(command.for_cover(c))
+                    .and_then(|value| {
+                        tuya_turn(&id, TUYA_TRIES, || {
+                            tuya::write_dps(&id, &key, &c.ip, version_of(c), value.clone())
+                        })
+                    })
+                    .err()
+                    .map(|e| (c.id.clone(), e))
+            })
+            .collect(),
         None => group
             .iter()
             .map(|(c, _)| {
@@ -382,20 +422,33 @@ fn send_group(group: &[(Cover, CoverCommand)], pairings: &Pairings) -> Vec<(Stri
     }
 }
 
-/// Where every cover of the room stands, by id. One that did not answer has
-/// no entry. Asking moves nothing.
-pub fn states(state: &AppState) -> AppResult<BTreeMap<String, CoverState>> {
+/// What the covers of the room answered.
+#[derive(Debug, Clone, Default)]
+pub struct Standing {
+    /// Where each stands, by id. One that did not answer has no entry.
+    pub states: BTreeMap<String, CoverState>,
+    /// The ids of those whose hub is not paired with this computer, or whose
+    /// Smart Life key it does not have: they came from another computer, or
+    /// from a configuration file.
+    pub unlinked: Vec<String>,
+}
+
+/// Where every cover of the room stands. Asking moves nothing.
+pub fn states(state: &AppState) -> AppResult<Standing> {
     let (pairings, covers) = {
         let cfg = state.lock_config()?;
         (cfg.pairings.clone(), cfg.covers.clone())
     };
+    let (linked, unlinked): (Vec<Cover>, Vec<Cover>) = covers
+        .into_iter()
+        .partition(|c| route(c, &pairings).is_some());
     let groups = cover::by_hub(
-        covers
+        linked
             .into_iter()
             .map(|c| (c, CoverCommand::Stop))
             .collect(),
     );
-    Ok(std::thread::scope(|scope| {
+    let states = std::thread::scope(|scope| {
         let calls: Vec<_> = groups
             .into_values()
             .map(|group| {
@@ -407,7 +460,11 @@ pub fn states(state: &AppState) -> AppResult<BTreeMap<String, CoverState>> {
             .into_iter()
             .flat_map(|c| c.join().unwrap_or_default())
             .collect()
-    }))
+    });
+    Ok(Standing {
+        states,
+        unlinked: unlinked.into_iter().map(|c| c.id).collect(),
+    })
 }
 
 /// Where the covers of one hub stand; the commands grouped with them are
@@ -423,11 +480,10 @@ fn read_group(group: &[(Cover, CoverCommand)], pairings: &Pairings) -> Vec<(Stri
                 .map(|s| (s.cover.id, s.state))
                 .collect()
         }),
-        Some(Route::Tuya { id, key, dps }) => {
-            let _turn = TUYA_TURN.lock();
+        Some(Route::Tuya { id, key, dps }) => tuya_turn(&id, 2, || {
             tuya::read_dps(&id, &key, &first.ip, version_of(first))
-                .map(|status| vec![(first.id.clone(), dps.state(&status))])
-        }
+        })
+        .map(|status| vec![(first.id.clone(), dps.state(&status))]),
         None => Ok(Vec::new()),
     };
     answer.unwrap_or_else(|e| {
@@ -445,12 +501,14 @@ pub fn addresses(cfg: &AppConfig) -> impl Iterator<Item = &String> {
 }
 
 /// Keep what a search learnt of the covers in `before`: the interface's copy
-/// in `after` may be older, and only its names and its order are its own.
+/// in `after` may be older, and only its names, its favourites and its order
+/// are its own.
 pub fn keep_reached(after: &mut [Cover], before: &[Cover]) {
     for cover in after {
         if let Some(b) = before.iter().find(|b| b.id == cover.id) {
             *cover = Cover {
                 name: std::mem::take(&mut cover.name),
+                favorite: cover.favorite,
                 ..b.clone()
             };
         }
@@ -471,6 +529,7 @@ mod tests {
             port: 8443,
             kind: CoverKind::Somfy { url: id.into() },
             positionable: true,
+            favorite: None,
         }
     }
 

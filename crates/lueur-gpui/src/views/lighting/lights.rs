@@ -118,7 +118,7 @@ impl LightingPage {
                     .child(ui::icon("plus", 14.0, false, theme.text))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        lueur.update(cx, |l, cx| l.show(View::Bulbs, cx));
+                        lueur.update(cx, |l, cx| l.show(View::Devices, cx));
                     })
                     .into_any_element()
             } else if mode.is_some() && other.is_some() {

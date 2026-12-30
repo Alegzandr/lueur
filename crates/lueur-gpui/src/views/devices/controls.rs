@@ -1,4 +1,4 @@
-//! The Bulbs page's own controls: buttons in the sizes and looks DESIGN.md
+//! The Devices page's own controls: buttons in the sizes and looks DESIGN.md
 //! gives them (default, small, plain, icon, danger, disabled), the
 //! spinner, a light's disc, a disclosure, and a group's heading.
 //!

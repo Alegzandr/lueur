@@ -25,17 +25,19 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Lighting,
+    Covers,
     Room,
-    Bulbs,
+    Devices,
     Share,
     Settings,
 }
 
 impl View {
-    pub const ALL: [View; 5] = [
+    pub const ALL: [View; 6] = [
         View::Lighting,
+        View::Covers,
         View::Room,
-        View::Bulbs,
+        View::Devices,
         View::Share,
         View::Settings,
     ];
@@ -44,8 +46,9 @@ impl View {
     pub fn label_key(self) -> &'static str {
         match self {
             View::Lighting => "nav_lighting",
+            View::Covers => "nav_covers",
             View::Room => "nav_room",
-            View::Bulbs => "nav_bulbs",
+            View::Devices => "nav_devices",
             View::Share => "nav_share",
             View::Settings => "nav_settings",
         }
@@ -55,8 +58,9 @@ impl View {
     pub fn icon(self) -> &'static str {
         match self {
             View::Lighting => "home",
+            View::Covers => "blinds",
             View::Room => "plan",
-            View::Bulbs => "bulb",
+            View::Devices => "plug",
             View::Share => "share",
             View::Settings => "sliders",
         }
@@ -67,15 +71,16 @@ impl View {
 pub type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The page the window opens on: Lighting, or in a development build the
-/// one `LUEUR_START_VIEW` names (lighting, room, bulbs, share, settings), to picture
-/// a page with `scripts/dev/snap.ps1`.
+/// one `LUEUR_START_VIEW` names (lighting, covers, room, devices, share,
+/// settings), to picture a page with `scripts/dev/snap.ps1`.
 fn start_view() -> View {
     let wanted = cfg!(debug_assertions)
         .then(|| std::env::var("LUEUR_START_VIEW").ok())
         .flatten();
     match wanted.as_deref() {
+        Some("covers") => View::Covers,
         Some("room") => View::Room,
-        Some("bulbs") => View::Bulbs,
+        Some("devices") => View::Devices,
         Some("share") => View::Share,
         Some("settings") => View::Settings,
         _ => View::Lighting,
@@ -117,8 +122,11 @@ pub struct Lueur {
     pub unverified: Vec<Unverified>,
     /// Unverified devices answered "not mine" this session.
     pub dismissed_devices: Vec<String>,
-    /// Where the curtains and shutters stand.
+    /// Where the curtains and shutters stand, and what a search found.
     pub covers: Covers,
+    /// Another page asked for the Smart Life sign-in, which the Devices page
+    /// opens as it shows.
+    pub tuya_asked: bool,
     pub toasts: Vec<Toast>,
     toast_seq: u64,
     toast_timers: Vec<(u64, Task<()>)>,
@@ -140,7 +148,7 @@ pub struct Lueur {
     pub share: ShareStatus,
     pub share_at: Instant,
     /// How many bulbs this computer would send; none until first asked.
-    pub share_bulbs: Option<usize>,
+    pub share_ready: Option<Count>,
     /// True once the share status was read once, so the offers already
     /// waiting at launch are not announced as news.
     share_known: bool,
@@ -189,6 +197,7 @@ impl Lueur {
             unverified: Vec::new(),
             dismissed_devices: Vec::new(),
             covers: Covers::default(),
+            tuya_asked: false,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_timers: Vec::new(),
@@ -200,7 +209,7 @@ impl Lueur {
             arranging: false,
             share: ShareStatus::default(),
             share_at: Instant::now(),
-            share_bulbs: None,
+            share_ready: None,
             share_known: false,
             save: None,
             _poll: Some(poll),
@@ -433,21 +442,21 @@ impl Lueur {
         self.run(
             cx,
             |s| {
-                let bulbs = share::bulbs_to_send(s).map(|b| b.len()).ok();
-                Ok((share::status(s), bulbs))
+                let ready = share::to_send(s).map(|g| Count::of(&g)).ok();
+                Ok((share::status(s), ready))
             },
-            |this, (status, bulbs), cx| {
-                let news: Vec<(String, usize)> = status
+            |this, (status, ready), cx| {
+                let news: Vec<(String, Count)> = status
                     .offers
                     .iter()
                     .filter(|o| !this.share.offers.iter().any(|x| x.id == o.id))
-                    .map(|o| (o.host.clone(), o.bulbs.len()))
+                    .map(|o| (o.host.clone(), Count::of(&o.gift)))
                     .collect();
                 let announce = this.share_known && this.view != View::Share;
                 this.share = status;
                 this.share_at = Instant::now();
-                if bulbs.is_some() {
-                    this.share_bulbs = bulbs;
+                if ready.is_some() {
+                    this.share_ready = ready;
                 }
                 this.share_known = true;
                 if announce {
@@ -588,12 +597,34 @@ impl Lueur {
     }
 }
 
-/// "PC-SALON sends you 3 bulbs", the heading of an offer and its toast.
-pub fn offer_title(lang: Lang, host: &str, n: usize) -> String {
-    let count = i18n::counted(lang, "share_offer_bulbs", n);
+/// How many of each what one sends or is offered holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Count {
+    pub bulbs: usize,
+    pub covers: usize,
+}
+
+impl Count {
+    pub fn of(gift: &share::Gift) -> Self {
+        Count {
+            bulbs: gift.bulbs.len(),
+            covers: gift.covers.len(),
+        }
+    }
+}
+
+/// "PC-SALON sends you 3 bulbs and 2 curtains", the heading of an offer and
+/// its toast.
+pub fn offer_title(lang: Lang, host: &str, n: Count) -> String {
+    let bulbs = (n.bulbs > 0).then(|| i18n::counted(lang, "share_offer_bulbs", n.bulbs));
+    let covers = (n.covers > 0).then(|| i18n::counted(lang, "share_offer_covers", n.covers));
+    let what: Vec<String> = bulbs.into_iter().chain(covers).collect();
     i18n::fill(
         &i18n::text(lang, "share_offer_title"),
-        &[("host", host), ("bulbs", &count)],
+        &[
+            ("host", host),
+            ("what", &what.join(&i18n::text(lang, "share_and"))),
+        ],
     )
 }
 
@@ -619,5 +650,22 @@ mod tests {
         // The sidebar sets the last page apart, at its foot: it must be
         // Settings, not a page of the room.
         assert_eq!(View::ALL.last(), Some(&View::Settings));
+    }
+
+    #[test]
+    fn the_curtains_come_right_under_the_lighting() {
+        assert_eq!(View::ALL[..2], [View::Lighting, View::Covers]);
+    }
+
+    #[test]
+    fn an_offer_says_what_it_holds_and_no_more() {
+        let says = |lang, bulbs, covers| offer_title(lang, "PC", Count { bulbs, covers });
+        assert_eq!(says(Lang::En, 3, 0), "PC sends you 3 bulbs");
+        assert_eq!(says(Lang::En, 0, 1), "PC sends you 1 curtain");
+        assert_eq!(says(Lang::En, 1, 2), "PC sends you 1 bulb and 2 curtains");
+        assert_eq!(
+            says(Lang::Fr, 2, 1),
+            "PC vous envoie 2 ampoules et 1 rideau"
+        );
     }
 }

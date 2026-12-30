@@ -144,6 +144,7 @@ fn shade(hub: &CoverHub, serial: &str, generation: u8, s: &Value) -> Option<Seen
                 generation,
             },
             positionable: true,
+            favorite: None,
         },
         state: CoverState {
             position: s
@@ -153,6 +154,7 @@ fn shade(hub: &CoverHub, serial: &str, generation: u8, s: &Value) -> Option<Seen
             // The hub says where a shade was sent, not that it is on its
             // way.
             moving: false,
+            preset: None,
         },
     })
 }
@@ -213,6 +215,7 @@ fn request(cover: &Cover, command: CoverCommand) -> io::Result<(String, Option<V
             _ => (Some(0), None),
         },
         CoverCommand::Position(p) => (Some(p), None),
+        CoverCommand::Favorite | CoverCommand::KeepFavorite(_) => return Err(super::no_preset()),
     };
     let primary = primary.map(|p| if shape == shape::TOP_DOWN { 100 - p } else { p });
     // The top rail stays up, so the fabric covers what the bottom one sets.

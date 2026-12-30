@@ -48,8 +48,8 @@ at night after 15, 30 or 60 minutes, or any number you type.
 
 Daylight is part of a room's light too. Motorised curtains, blinds and
 shutters, from Somfy TaHoma to Shelly, IKEA, PowerView and Motion Blinds,
-sit under the lights: open them, stop them, close them or set how far, one
-by one or all together, and a scene brings them back to where they stood
+have a page of their own: open them, stop them, close them or set how far,
+one by one or all together, and a scene brings them back to where they stood
 ([which ones work](#curtains-blinds-and-shutters)).
 
 The small things are taken care of. Lueur corrects every light for the
@@ -92,7 +92,7 @@ date.
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/bulbs-dark.png" alt="The Bulbs page: two bulbs found on the network, and the lights in the room, each lit card in its own light.">
+      <img src="docs/screenshots/bulbs-dark.png" alt="The Devices page: two bulbs found on the network, and the lights in the room, each lit card in its own light.">
       <p><b>Bulbs</b>: Lueur finds the bulbs on your network. Identify one
       to see which is which, then give it a place in the room.</p>
     </td>
@@ -129,7 +129,7 @@ signed. The first launch needs your go-ahead in *System Settings → Privacy
 
 ### 2. Add your bulbs
 
-Open **Bulbs**: Lueur searches your network straight away. Add the bulbs you
+Open **Devices**: Lueur searches your network straight away. Add the bulbs you
 want; **Identify** makes one flash so you know which is which.
 
 Some bulbs need one thing first:
@@ -139,11 +139,12 @@ Some bulbs need one thing first:
 | Yeelight, Govee | Turn on **LAN Control** in their phone app. |
 | Philips Hue | Press the button on the bridge when Lueur asks. A bridge paired with Lueur 0.11 or older is offered to pair again: its lamps then stream, quick enough for the music. |
 | Nanoleaf | Hold the controller's power button for 5 to 7 seconds when Lueur asks. |
-| Smart Life / Tuya | Use **Smart Life** on the Bulbs page ([see below](#smart-life--tuya-bulbs)). |
+| Smart Life / Tuya | Use **Smart Life** on the Devices page ([see below](#smart-life--tuya-bulbs)). |
 
-Motorised curtains and shutters are found by the same search and listed
-under the bulbs, each with an **Add** button. What some need first is in
-[their table](#curtains-blinds-and-shutters).
+Motorised curtains and shutters are found, added, renamed and removed on the
+same page. What some need first is in
+[their table](#curtains-blinds-and-shutters). They are moved from a page of
+their own, **Curtains**, right under Lighting.
 
 ### 3. Place them in the room
 
@@ -226,7 +227,7 @@ lot.
 ### Smart Life / Tuya bulbs
 
 Tuya bulbs only obey apps that know their *local key*, which the Smart Life
-app keeps to itself. **Smart Life** on the Bulbs page fetches it once:
+app keeps to itself. **Smart Life** on the Devices page fetches it once:
 
 1. In the Smart Life app, open **Me → ⚙ → Account and Security → User Code**
    and type that code into Lueur.
@@ -258,6 +259,16 @@ the makers' documentation and the open projects that drive them.
 | Shelly in cover mode (2PM, Pro 2PM, 2.5) | Nothing. One locked with a password is not listed. |
 | Hunter Douglas and Luxaflex PowerView (with a hub or gateway) | Nothing. |
 
+- They are added, renamed and removed on the **Devices** page, and moved from
+  the **Curtains** page: one card each, and *Open all*, *Stop all*, *Close
+  all* and *All to favourite* above them.
+- Each can have a favourite position: bring it there with the slider, press
+  the pin to keep it, and the star brings it back. With TaHoma the favourite
+  is the *My* position of the motor itself: Lueur reads it, goes to it and,
+  on two-way motors, sets it, so the wall remote goes there too. Bond shades
+  with a *Preset* and Motion Blinds motors with a third limit go to theirs,
+  recorded with their remote. For the others Lueur keeps the position, and
+  exports and shares it with the curtain.
 - A motor only moves when you ask: from its card, from the tray or with a
   scene. No effect, timer or fullscreen game ever moves one.
 - The slider shows for motors that take a position. The others, such as
@@ -265,8 +276,10 @@ the makers' documentation and the open projects that drive them.
   position is unknown.
 - Gates, garage doors, awnings, pergolas and windows are never listed, so
   *Close all* cannot reach them.
-- Curtains are not on the room plan, and **Share** does not send them to
-  another computer.
+- Curtains are not on the room plan. **Share** sends them to another computer
+  with the bulbs, and the configuration file holds them. A curtain that came
+  that way and whose hub needs a pairing says *Not linked to this computer
+  yet* until the hub is paired there, or Smart Life signed in to.
 - Not supported: the first, square TaHoma box and the Somfy Connectivity
   Kit, which have no local API, and SwitchBot, Aqara, Netatmo (Bubendorff)
   and Velux Active, which need a cloud account, Bluetooth or Matter.
@@ -298,7 +311,7 @@ the makers' documentation and the open projects that drive them.
 - **At login.** *Open at login* and *Start hidden in the tray* in Settings
   (on Linux, without a tray, Lueur opens its window); each light picks up
   the effect it was left playing.
-- **Keyboard.** <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>5</kbd>
+- **Keyboard.** <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>6</kbd>
   switches page, <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> starts or
   stops. On the room plan, arrows nudge the selection (<kbd>Shift</kbd> for
   bigger steps), <kbd>Delete</kbd> removes it, <kbd>Esc</kbd> deselects, and
@@ -346,22 +359,25 @@ the makers' documentation and the open projects that drive them.
   a bulb from another computer, and the sleep timer only puts out the
   lights it drives. A Yeelight that another app streams to is left alone
   the same way. Every computer needs this version or later for it.
-- **Sending your bulbs to another computer.** On the computer that
+- **Sending your bulbs and curtains to another computer.** On the computer that
   receives, open **Share** and turn on *Visible*: for ten minutes the other
   computers running Lueur on the network see it by its name. On yours, open
-  **Share**, and next to that name press *Send my bulbs*. The other computer
-  shows who sends how many bulbs, by name and brand, and adds them or
-  refuses them in one go. A bulb it already has keeps its place on its
+  **Share**, and next to that name press *Send my bulbs and curtains*. The other
+  computer shows who sends what, by name and brand, and adds it all or
+  refuses it in one go. A bulb it already has keeps its place on its
   plan and takes the new name and details; a new one is added to the room,
-  to place on the plan. Only the bulbs travel, with their names: each
-  computer keeps its own room. Keys never travel: Philips Hue and Nanoleaf
+  to place on the plan. A curtain it already has only takes the new name.
+  Only the bulbs and the curtains travel, with their names: each computer
+  keeps its own room. Keys never travel: Philips Hue and Nanoleaf
   bulbs light up there once paired on that computer, and Smart Life bulbs
-  once signed in to Smart Life, both on the **Bulbs** page.
+  once signed in to Smart Life, both on the **Devices** page.
+  Curtains whose hub needs a pairing move there once it is paired, on the
+  same page. A computer with an older Lueur takes the bulbs only.
 - **Backup.** **Share → By file** exports your setup to a file and imports
   it back, to keep a copy or move to another computer. The file holds the
-  whole configuration, room included, but no password or key, so it is safe
-  to share; on another computer, pair the bridges and import Smart Life
-  again. An import keeps the pairings already made on this computer.
+  whole configuration, room and curtains included, but no password or key,
+  so it is safe to share; on another computer, pair the bridges and hubs and import
+  Smart Life again. An import keeps the pairings already made on this computer.
 
 ## How the room mapping works
 
@@ -473,7 +489,7 @@ first, round bridge, which has no HTTPS. That one and Nanoleaf controllers
 only speak plain HTTP, so their credentials cross your network
 unencrypted, and only to the address they were paired at. A bridge or
 controller that turns up at a new address without proving who it is gets
-nothing: the Bulbs page offers to pair it again with its button, or, when
+nothing: the Devices page offers to pair it again with its button, or, when
 nothing is pinned for it, to confirm that it is yours. A Hue bridge that
 shows another certificate than its own can only be paired again.
 Yeelight, WiZ, LIFX and Govee bulbs take commands from anyone on the

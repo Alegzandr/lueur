@@ -80,7 +80,8 @@ lueur/
 │   ├─ i18n.rs            The strings of locales/, by key, in the current language
 │   ├─ ui/                Shared controls (button, switch, slider, segmented,
 │   │                     select, text field, row)
-│   ├─ views/             Lighting, Room, Bulbs, Settings, a folder each
+│   ├─ views/             Lighting, Curtains (covers), Room, Devices, Share,
+│   │                     Settings, a folder each
 │   └─ assets/            Hanken Grotesk, the Iconoir icons, the mode photographs,
 │                         built into the binary by build.rs
 └─ locales/               en.json and fr.json: every string the window shows
@@ -289,7 +290,7 @@ in the bridge's public `/api/config`. So the id alone opens nothing
 - Anything else, a paired id heard at another address without proof, or a
   pinned bridge showing another certificate, gets nothing: discovery lists
   it unpaired, `identity.rs` keeps it and emits `device-unverified`, and
-  the Bulbs page asks the user, offering first to pair it again with its
+  the Devices page asks the user, offering first to pair it again with its
   button. For a device with nothing pinned, `confirm_device` (which only
   accepts a device the last search listed, at the address it was heard at)
   moves the pairing on the user's word. A pinned bridge showing another
@@ -464,8 +465,8 @@ only brings the running Lueur's window up, the Tauri versions' included.
 
 Two more variables work in development builds only:
 
-- `LUEUR_START_VIEW` opens the window on a page: `lighting`, `room`,
-  `bulbs`, `share` or `settings`.
+- `LUEUR_START_VIEW` opens the window on a page: `lighting`, `covers`,
+  `room`, `devices`, `share` or `settings`.
 - `LUEUR_SPLASH_DEMO` shows the startup splash going through a pretend
   update. It downloads and installs nothing.
 

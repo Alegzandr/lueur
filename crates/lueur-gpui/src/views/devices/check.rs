@@ -3,7 +3,7 @@
 //! paired (a new address, or another certificate). Lueur sends it nothing
 //! until the user says it is theirs; see `crates/lueur-shell/src/identity.rs`.
 
-use super::BulbsPage;
+use super::DevicesPage;
 use super::controls::{Look, btn};
 use crate::i18n::{fill, t};
 use crate::theme::{size, theme};
@@ -33,7 +33,7 @@ fn say(d: &Unverified, cx: &App) -> String {
     fill(&t(cx, key), &vars)
 }
 
-impl BulbsPage {
+impl DevicesPage {
     /// Ask the shell which devices wait for the user's word, once at start.
     pub(super) fn load_unverified(&mut self, cx: &mut Context<Self>) {
         self.job(

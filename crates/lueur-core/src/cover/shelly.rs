@@ -106,6 +106,7 @@ fn seen(
                 generation,
             },
             positionable,
+            favorite: None,
         },
         state,
     }
@@ -142,6 +143,7 @@ fn current(hub: &CoverHub, info: &Value, config: &Value, status: &Value) -> Vec<
                 CoverState {
                     position,
                     moving: matches!(text(s, "state").as_str(), "opening" | "closing"),
+                    preset: None,
                 },
             )
         })
@@ -175,6 +177,7 @@ fn first(hub: &CoverHub, info: &Value, settings: &Value, status: &Value) -> Vec<
                         .filter(|_| calibrated)
                         .and_then(percent),
                     moving: matches!(text(r, "state").as_str(), "open" | "close"),
+                    preset: None,
                 },
             )
         })
@@ -201,6 +204,9 @@ fn path(cover: &Cover, command: CoverCommand) -> io::Result<String> {
             CoverCommand::Position(p) => {
                 format!("/rpc/Cover.GoToPosition?id={channel}&pos={p}")
             }
+            CoverCommand::Favorite | CoverCommand::KeepFavorite(_) => {
+                return Err(super::no_preset());
+            }
         }
     } else {
         match command {
@@ -209,6 +215,9 @@ fn path(cover: &Cover, command: CoverCommand) -> io::Result<String> {
             CoverCommand::Stop => format!("/roller/{channel}?go=stop"),
             CoverCommand::Position(p) => {
                 format!("/roller/{channel}?go=to_pos&roller_pos={p}")
+            }
+            CoverCommand::Favorite | CoverCommand::KeepFavorite(_) => {
+                return Err(super::no_preset());
             }
         }
     })
@@ -240,7 +249,8 @@ mod tests {
             found[0].state,
             CoverState {
                 position: Some(42),
-                moving: true
+                moving: true,
+                preset: None,
             }
         );
     }

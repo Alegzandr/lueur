@@ -6,8 +6,8 @@
 //! out, encrypted with it. The key itself never leaves this computer.
 
 use super::{
-    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Seen, flip, invalid, percent,
-    text,
+    Cover, CoverCommand, CoverHub, CoverKind, CoverState, Family, Preset, Seen, flip, invalid,
+    percent, text,
 };
 use crate::device::common;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
@@ -322,10 +322,14 @@ fn motor(hub: &CoverHub, mac: &str, kind: &str, v: &Value) -> Option<Seen> {
                 device_type: kind.into(),
             },
             positionable: position.is_some(),
+            favorite: None,
         },
         state: CoverState {
             position,
             moving: position.is_some() && matches!(number("operation"), Some(0 | 1)),
+            // The motor has a third limit between the two ends: its
+            // favourite, recorded with its remote.
+            preset: (number("currentState") == Some(4)).then(Preset::default),
         },
     })
 }
@@ -336,16 +340,18 @@ pub(super) fn send(hub: &CoverHub, cover: &Cover, command: CoverCommand) -> io::
     };
     // The token changes when the bridge restarts, so it is asked for anew.
     let proof = proof(&hub.credential, &list(hub)?.token)?;
-    write(hub, (mac, device_type), &proof, operation(command))
+    write(hub, (mac, device_type), &proof, operation(command)?)
 }
 
-fn operation(command: CoverCommand) -> Value {
-    match command {
+fn operation(command: CoverCommand) -> io::Result<Value> {
+    Ok(match command {
         CoverCommand::Close => json!({ "operation": 0 }),
         CoverCommand::Open => json!({ "operation": 1 }),
         CoverCommand::Stop => json!({ "operation": 2 }),
         CoverCommand::Position(p) => json!({ "targetPosition": flip(p) }),
-    }
+        CoverCommand::Favorite => json!({ "operation": 12 }),
+        CoverCommand::KeepFavorite(_) => return Err(super::no_preset()),
+    })
 }
 
 #[cfg(test)]
@@ -420,9 +426,14 @@ mod tests {
             seen.state,
             CoverState {
                 position: Some(80),
-                moving: true
+                moving: true,
+                preset: None,
             }
         );
+        v["data"]["currentState"] = json!(4);
+        let seen = motor(&h, "f008d1c800000001", "10000000", &v).unwrap();
+        assert_eq!(seen.state.preset, Some(Preset::default()));
+        v["data"]["currentState"] = json!(3);
         v["data"]["wirelessMode"] = json!(0);
         let one_way = motor(&h, "f008d1c800000001", "10000000", &v).unwrap();
         assert!(!one_way.cover.positionable);
@@ -433,9 +444,12 @@ mod tests {
 
     #[test]
     fn commands_read_as_the_bridge_expects() {
-        assert_eq!(operation(CoverCommand::Open), json!({ "operation": 1 }));
         assert_eq!(
-            operation(CoverCommand::Position(100)),
+            operation(CoverCommand::Open).unwrap(),
+            json!({ "operation": 1 })
+        );
+        assert_eq!(
+            operation(CoverCommand::Position(100)).unwrap(),
             json!({ "targetPosition": 0 })
         );
         assert_eq!(

@@ -157,6 +157,11 @@ pub struct Cover {
     /// close.
     #[serde(default)]
     pub positionable: bool,
+    /// The favourite position the user gave it here, as a percentage of
+    /// opening. The user's, like the name. A motor that keeps a favourite of
+    /// its own, as Somfy's My, has it in its state instead (see [`Preset`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite: Option<u8>,
 }
 
 /// What a cover is asked to do.
@@ -168,6 +173,11 @@ pub enum CoverCommand {
     Stop,
     /// Go to this percentage of opening.
     Position(u8),
+    /// Go to the favourite position the motor keeps itself.
+    Favorite,
+    /// Make this percentage of opening the favourite the motor keeps, where
+    /// its [`Preset`] can be set. It moves nothing.
+    KeepFavorite(u8),
 }
 
 impl CoverCommand {
@@ -183,9 +193,21 @@ impl CoverCommand {
                 }
             }
             CoverCommand::Position(p) => CoverCommand::Position(p.min(100)),
+            CoverCommand::KeepFavorite(p) => CoverCommand::KeepFavorite(p.min(100)),
             other => other,
         }
     }
+}
+
+/// A favourite position kept by the motor itself, which its own remote
+/// brings back too: Somfy's My, Bond's Preset, the third limit of a Motion
+/// Blinds motor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Preset {
+    /// Where it is, as a percentage of opening, when the hub says.
+    pub position: Option<u8>,
+    /// Whether [`CoverCommand::KeepFavorite`] can change it.
+    pub settable: bool,
 }
 
 /// Where a cover stands, as far as its hub knows.
@@ -195,6 +217,8 @@ pub struct CoverState {
     /// radio).
     pub position: Option<u8>,
     pub moving: bool,
+    /// The favourite its motor keeps, if it keeps one.
+    pub preset: Option<Preset>,
 }
 
 /// A cover and where it stands, as its hub lists them.
@@ -572,6 +596,14 @@ fn changed() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, http::CertMismatch)
 }
 
+/// A favourite asked of a family whose motors keep none.
+fn no_preset() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this motor keeps no favourite position",
+    )
+}
+
 fn invalid(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
@@ -698,6 +730,7 @@ pub(crate) mod tests {
             port: 80,
             kind,
             positionable,
+            favorite: None,
         }
     }
 

@@ -24,7 +24,7 @@
 
 use crate::audio::{self, AudioSources};
 use crate::capture::{self, MonitorInfo};
-use crate::covers;
+use crate::covers::{self, Standing};
 use crate::devices;
 use crate::error::{AppError, AppResult};
 use crate::lights::{self, PowerResult, unreachable, validate_ip};
@@ -36,11 +36,11 @@ use crate::tuya_cloud::{self, CloudError};
 use crate::{Shell, autostart};
 use lueur_core::color::Rgb;
 use lueur_core::config::AppConfig;
-use lueur_core::cover::{CoverCommand, CoverHub, CoverState};
+use lueur_core::cover::{CoverCommand, CoverHub};
 use lueur_core::device::relink::Link;
 use lueur_core::device::{self, DeviceKind, DiscoveredDevice, Endpoint, hue, nanoleaf};
 use lueur_core::scene::LightState;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -611,9 +611,9 @@ pub fn move_covers(state: &AppState, moves: &[(String, CoverCommand)]) -> AppRes
     covers::send(state, moves)
 }
 
-/// Where every cover of the room stands, by id; one that did not answer has
-/// no entry.
-pub fn cover_states(state: &AppState) -> AppResult<BTreeMap<String, CoverState>> {
+/// Where every cover of the room stands, and which are not linked to this
+/// computer.
+pub fn cover_states(state: &AppState) -> AppResult<Standing> {
     covers::states(state)
 }
 
@@ -668,4 +668,130 @@ pub fn set_run_on_startup(state: &AppState, enabled: bool) -> AppResult<()> {
 /// says so when they are not, for want of a keyring.
 pub fn credentials_sealed(state: &AppState) -> bool {
     state.credentials_sealed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lueur_core::config::SavedScene;
+    use lueur_core::cover::{Cover, CoverKind, Family, tuya::TuyaCover};
+
+    const HUB: &str = "somfy:2001-1234-5678";
+
+    fn shutter(n: u8) -> Cover {
+        let url = format!("io://2001-1234-5678/{n}");
+        Cover {
+            id: format!("somfy:{url}"),
+            hub: HUB.into(),
+            name: format!("Volet {n}"),
+            model: String::new(),
+            ip: "192.168.1.40".into(),
+            port: 8443,
+            kind: CoverKind::Somfy { url },
+            positionable: true,
+            favorite: None,
+        }
+    }
+
+    fn curtain() -> Cover {
+        Cover {
+            id: "tuya:bf12".into(),
+            hub: "tuya:bf12".into(),
+            name: "Rideau".into(),
+            model: String::new(),
+            ip: "192.168.1.41".into(),
+            port: 6668,
+            kind: CoverKind::Tuya {
+                version: "3.3".into(),
+            },
+            positionable: true,
+            favorite: Some(60),
+        }
+    }
+
+    /// A computer with a paired TaHoma box, an imported Smart Life motor,
+    /// and a scene that sets both.
+    fn furnished(dir: &Path) -> std::sync::Arc<Shell> {
+        let shell = Shell::load(dir.to_path_buf());
+        {
+            let mut cfg = shell.lock_config().unwrap();
+            cfg.covers = vec![shutter(1), curtain()];
+            cfg.scenes = vec![SavedScene {
+                id: "s1".into(),
+                name: "Film".into(),
+                lights: Default::default(),
+                covers: [(shutter(1).id, 40), (curtain().id, 100)].into(),
+            }];
+            cfg.pairings.covers = vec![CoverHub {
+                family: Family::Somfy,
+                id: HUB.into(),
+                name: "TaHoma".into(),
+                ip: "192.168.1.40".into(),
+                port: 8443,
+                credential: "somfy-secret".into(),
+                cert: "c1".repeat(32),
+            }];
+            cfg.pairings.tuya_covers = vec![TuyaCover {
+                id: "bf12".into(),
+                name: "Rideau".into(),
+                key: "tuya-secret".into(),
+                product: String::new(),
+                dps: Default::default(),
+            }];
+        }
+        shell.persist().unwrap();
+        shell
+    }
+
+    #[test]
+    fn curtains_go_from_one_computer_to_another_by_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EXPORT_FILE_NAME);
+        let here = furnished(&dir.path().join("here"));
+        export_config(&here, &file).unwrap();
+        let json = std::fs::read_to_string(&file).unwrap();
+        assert!(!json.contains("secret") && !json.contains("c1c1"), "{json}");
+
+        let there = Shell::load(dir.path().join("there"));
+        let got = import_config(&there, &file).unwrap();
+        assert_eq!(got.covers, [shutter(1), curtain()]);
+        assert_eq!(got.scenes[0].covers.len(), 2);
+        // Nothing to reach them with there yet, and it says so.
+        let e = move_covers(&there, &[(shutter(1).id, CoverCommand::Open)]);
+        assert_eq!(e.err().map(|e| e.code), Some("cover_unlinked"));
+        let standing = cover_states(&there).unwrap();
+        assert!(standing.states.is_empty());
+        assert_eq!(standing.unlinked, [shutter(1).id, curtain().id]);
+        // And they are there after a restart.
+        let again = Shell::load(dir.path().join("there"));
+        assert_eq!(get_config(&again).unwrap().covers.len(), 2);
+    }
+
+    #[test]
+    fn an_import_keeps_what_the_curtains_were_paired_with_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EXPORT_FILE_NAME);
+        let here = furnished(&dir.path().join("here"));
+        export_config(&here, &file).unwrap();
+        let before = here.lock_config().unwrap().pairings.clone();
+        here.lock_config().unwrap().covers.clear();
+        let got = import_config(&here, &file).unwrap();
+        assert_eq!(got.covers.len(), 2);
+        assert_eq!(here.lock_config().unwrap().pairings, before);
+        // The window's copy has none of it.
+        let shown = serde_json::to_string(&got).unwrap();
+        assert!(!shown.contains("secret"), "{shown}");
+    }
+
+    #[test]
+    fn a_file_cannot_send_a_curtain_off_the_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EXPORT_FILE_NAME);
+        let here = furnished(&dir.path().join("here"));
+        export_config(&here, &file).unwrap();
+        let json = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, json.replace("192.168.1.40", "8.8.8.8")).unwrap();
+        assert!(import_config(&here, &file).is_err());
+        assert_eq!(get_config(&here).unwrap().covers, [shutter(1), curtain()]);
+    }
 }

@@ -1,9 +1,9 @@
-//! Sending one's bulbs to another computer running Lueur on the network.
+//! Sending one's bulbs and curtains to another computer running Lueur on the network.
 //!
 //! The one who receives makes this computer visible for a while; the others
-//! see it in their list and may offer it their bulbs; it accepts or refuses
-//! the offer as a whole. Only the bulbs travel, by name, without their
-//! credentials and without where they stand in the room: the layout stays
+//! see it in their list and may offer it theirs; it accepts or refuses the
+//! offer as a whole. Only the bulbs and the curtains travel, by name, without
+//! their credentials and without where they stand in the room: the layout stays
 //! each computer's own.
 //!
 //! Everything goes over the port the instances already talk on
@@ -23,15 +23,18 @@
 //! Nothing here is authenticated, as with the leases: anything on the network
 //! can say it is visible, or offer bulbs. So an offer is only taken while the
 //! user made this computer visible, from a private or link-local address,
-//! with bulbs at private or link-local addresses only, at most
-//! [`MAX_BULBS`] of them, their names cleaned, and whatever credential it
+//! with bulbs and curtains at private or link-local addresses only, at most
+//! [`MAX_BULBS`] and [`MAX_COVERS`] of them, their names cleaned, and whatever credential it
 //! carries blanked again on arrival. The worst a forged offer can do is add
-//! bulbs the user accepted to see, which they can remove.
+//! what the user accepted to see, which they can remove. A curtain
+//! whose hub needs a pairing is only ever reached through the pairing made on
+//! this computer, at its address, whatever address the offer gives.
 
 use crate::Shell;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use lueur_core::config::AppConfig;
+use lueur_core::cover::{Cover, CoverKind};
 use lueur_core::device::DeviceKind;
 use lueur_core::device::common::is_lan;
 use lueur_core::device::lease::{self, clean_host, clean_text};
@@ -47,6 +50,9 @@ pub const VISIBLE_FOR: Duration = Duration::from_secs(10 * 60);
 pub const MAX_DATAGRAM: usize = 32 * 1024;
 /// The most bulbs one offer may carry.
 pub const MAX_BULBS: usize = 64;
+/// The most curtains one offer may carry. With as many bulbs as it may,
+/// the whole still fits in one message.
+pub const MAX_COVERS: usize = 32;
 
 /// The version of the share messages.
 const PROTOCOL: u32 = 1;
@@ -85,6 +91,20 @@ pub struct SharedBulb {
     pub kind: DeviceKind,
 }
 
+/// What travels from one computer to the other: its bulbs, and its curtains
+/// as they are kept in the configuration, which holds no credential.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Gift {
+    pub bulbs: Vec<SharedBulb>,
+    pub covers: Vec<Cover>,
+}
+
+impl Gift {
+    pub fn is_empty(&self) -> bool {
+        self.bulbs.is_empty() && self.covers.is_empty()
+    }
+}
+
 /// Another computer visible on the network, ready to receive bulbs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Visible {
@@ -94,14 +114,14 @@ pub struct Visible {
     pub host: String,
 }
 
-/// Bulbs another computer offers this one, waiting for the user's answer.
+/// What another computer offers this one, waiting for the user's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offer {
     /// The offer, to answer it.
     pub id: String,
     /// The sender's computer name.
     pub host: String,
-    pub bulbs: Vec<SharedBulb>,
+    pub gift: Gift,
 }
 
 /// Where an offer this computer sent stands.
@@ -141,22 +161,26 @@ pub fn status(state: &AppState) -> ShareStatus {
     state.share.lock().status(Instant::now())
 }
 
-/// The bulbs this computer would send: every light of the room with a bulb,
-/// by the light's name, without credentials.
-pub fn bulbs_to_send(state: &AppState) -> AppResult<Vec<SharedBulb>> {
-    Ok(bulbs_of(&*state.lock_config()?))
+/// What this computer would send: every light of the room with a bulb, by the
+/// light's name, and every curtain, without credentials.
+pub fn to_send(state: &AppState) -> AppResult<Gift> {
+    let cfg = state.lock_config()?;
+    Ok(Gift {
+        bulbs: bulbs_of(&cfg),
+        covers: covers_of(&cfg),
+    })
 }
 
-/// Offer this computer's bulbs to the visible instance `to`.
+/// Offer this computer's bulbs and curtains to the visible instance `to`.
 pub fn send(shell: &Shell, to: &str) -> AppResult<()> {
-    let bulbs = bulbs_to_send(shell)?;
-    let gift = uuid::Uuid::new_v4().to_string();
-    shell.share.lock().send(to, bulbs, gift, Instant::now())
+    let gift = to_send(shell)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    shell.share.lock().send(to, gift, id, Instant::now())
 }
 
-/// Answer the offer `id`. Accepted, its bulbs come back for the window to
+/// Answer the offer `id`. Accepted, what it holds comes back for the window to
 /// add to the room (see the Share page); refused, nothing does.
-pub fn answer(shell: &Shell, id: &str, accept: bool) -> AppResult<Vec<SharedBulb>> {
+pub fn answer(shell: &Shell, id: &str, accept: bool) -> AppResult<Gift> {
     shell.share.lock().answer(id, accept, Instant::now())
 }
 
@@ -191,6 +215,49 @@ fn bulbs_of(cfg: &AppConfig) -> Vec<SharedBulb> {
         }
     }
     out
+}
+
+/// The curtains of `cfg` as they would travel, but for those the receiver
+/// would refuse.
+fn covers_of(cfg: &AppConfig) -> Vec<Cover> {
+    cfg.covers
+        .iter()
+        .cloned()
+        .filter_map(clean_cover)
+        .take(MAX_COVERS)
+        .collect()
+}
+
+/// A curtain fit to keep, or none: its address on the local network, its ids
+/// those of its family, its names cleaned and cut. Every family is named, so
+/// one added later cannot slip through unchecked.
+fn clean_cover(mut c: Cover) -> Option<Cover> {
+    let prefix = format!("{}:", c.kind.family().id());
+    if ![&c.id, &c.hub]
+        .into_iter()
+        .all(|id| fits(id, MAX_DEVICE) && id.starts_with(&prefix))
+    {
+        return None;
+    }
+    let ip: Ipv4Addr = c.ip.parse().ok()?;
+    if !is_lan(ip) {
+        return None;
+    }
+    let sound = match &c.kind {
+        CoverKind::Somfy { url } => fits(url, MAX_DEVICE),
+        CoverKind::Tuya { version } => version.len() <= 16,
+        CoverKind::Dirigera { device } | CoverKind::Bond { device } => fits(device, MAX_DEVICE),
+        CoverKind::Motion { mac, device_type } => fits(mac, 32) && fits(device_type, 16),
+        CoverKind::Shelly { .. } | CoverKind::PowerView { .. } => true,
+    };
+    if !sound {
+        return None;
+    }
+    c.ip = ip.to_string();
+    c.model = clean_text(&c.model, MAX_MODEL);
+    c.name = clean_text(&c.name, MAX_NAME);
+    c.favorite = c.favorite.filter(|&p| p <= 100 && c.positionable);
+    Some(c)
 }
 
 /// Leave a bulb's family with nothing this computer was granted: no Hue
@@ -267,12 +334,15 @@ enum Say {
     Visible { host: String },
     /// It no longer does.
     Hidden {},
-    /// These bulbs, for the instance `to`.
+    /// These bulbs and curtains, for the instance `to`. A version of Lueur
+    /// from before the curtains takes the bulbs and ignores the rest.
     Offer {
         gift: String,
         host: String,
         to: String,
         bulbs: Vec<SharedBulb>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        covers: Vec<Cover>,
     },
     /// What the user of `to`'s offer `gift` said.
     Answer {
@@ -289,7 +359,7 @@ impl Packet {
 
     /// Read a share message heard on the network. Anything malformed, too
     /// large or of another version is `None`, and so is an offer with a bulb
-    /// that is not fit to keep: it is taken whole or not at all.
+    /// or a curtain that is not fit to keep: it is taken whole or not at all.
     fn decode(bytes: &[u8]) -> Option<Packet> {
         if bytes.len() > MAX_DATAGRAM {
             return None;
@@ -306,11 +376,13 @@ impl Packet {
                 host,
                 to,
                 bulbs,
+                covers,
             } => {
                 if !fits(gift, MAX_ID)
                     || !fits(to, MAX_ID)
-                    || bulbs.is_empty()
+                    || (bulbs.is_empty() && covers.is_empty())
                     || bulbs.len() > MAX_BULBS
+                    || covers.len() > MAX_COVERS
                 {
                     return None;
                 }
@@ -323,6 +395,14 @@ impl Packet {
                     }
                 }
                 *bulbs = kept;
+                let mut hung: Vec<Cover> = Vec::with_capacity(covers.len());
+                for c in std::mem::take(covers) {
+                    let c = clean_cover(c)?;
+                    if !hung.iter().any(|k| k.id == c.id) {
+                        hung.push(c);
+                    }
+                }
+                *covers = hung;
             }
             Say::Answer { gift, to, .. } => {
                 if !fits(gift, MAX_ID) || !fits(to, MAX_ID) {
@@ -492,7 +572,15 @@ impl Inner {
                 host,
                 to,
                 bulbs,
-            } if to == self.me => self.offered(p.id, gift, host, bulbs, from, now),
+                covers,
+            } if to == self.me => {
+                let offer = Offer {
+                    id: gift,
+                    host,
+                    gift: Gift { bulbs, covers },
+                };
+                self.offered(p.id, offer, from, now);
+            }
             Say::Answer { gift, to, accepted } if to == self.me => {
                 self.answered(&p.id, &gift, accepted);
             }
@@ -535,28 +623,21 @@ impl Inner {
         }
     }
 
-    fn offered(
-        &mut self,
-        from: String,
-        gift: String,
-        host: String,
-        bulbs: Vec<SharedBulb>,
-        addr: SocketAddrV4,
-        now: Instant,
-    ) {
+    fn offered(&mut self, from: String, offer: Offer, addr: SocketAddrV4, now: Instant) {
+        let gift = &offer.id;
         // A copy of an offer already decided: the answer may have been lost,
         // so it goes again, even once this computer is hidden.
         if let Some(accepted) = self
             .decided
             .iter()
-            .find(|d| d.gift == gift && d.from == from)
+            .find(|d| d.gift == *gift && d.from == from)
             .map(|d| d.accepted)
         {
-            self.queue_answer(addr, &from, &gift, accepted);
+            self.queue_answer(addr, &from, gift, accepted);
             return;
         }
         // A copy of an offer waiting here.
-        if let Some(o) = self.offers.iter_mut().find(|o| o.offer.id == gift) {
+        if let Some(o) = self.offers.iter_mut().find(|o| o.offer.id == *gift) {
             if o.from == from {
                 o.addr = addr;
             }
@@ -573,11 +654,7 @@ impl Inner {
             return;
         }
         self.offers.push(Pending {
-            offer: Offer {
-                id: gift,
-                host,
-                bulbs,
-            },
+            offer,
             from,
             addr,
             arrived: now,
@@ -621,7 +698,7 @@ impl Inner {
     fn send(
         &mut self,
         to: &str,
-        bulbs: Vec<SharedBulb>,
+        Gift { bulbs, covers }: Gift,
         gift: String,
         now: Instant,
     ) -> AppResult<()> {
@@ -633,11 +710,11 @@ impl Inner {
         else {
             return Err(AppError::new("share_gone"));
         };
-        if bulbs.is_empty() {
+        if bulbs.is_empty() && covers.is_empty() {
             return Err(AppError::new("share_no_bulbs"));
         }
         let too_many = || AppError::new("share_too_many").subject(MAX_BULBS.to_string());
-        if bulbs.len() > MAX_BULBS {
+        if bulbs.len() > MAX_BULBS || covers.len() > MAX_COVERS {
             return Err(too_many());
         }
         let bytes = self
@@ -646,6 +723,7 @@ impl Inner {
                 host: self.host.clone(),
                 to: to.to_string(),
                 bulbs,
+                covers,
             })
             .encode();
         if bytes.is_empty() || bytes.len() > MAX_DATAGRAM {
@@ -668,7 +746,7 @@ impl Inner {
         Ok(())
     }
 
-    fn answer(&mut self, gift: &str, accept: bool, now: Instant) -> AppResult<Vec<SharedBulb>> {
+    fn answer(&mut self, gift: &str, accept: bool, now: Instant) -> AppResult<Gift> {
         let Some(i) = self.offers.iter().position(|o| o.offer.id == gift) else {
             return Err(AppError::new("share_gone"));
         };
@@ -685,12 +763,12 @@ impl Inner {
         self.queue_answer(p.addr, &p.from, gift, accept);
         self.version += 1;
         if !accept {
-            return Ok(Vec::new());
+            return Ok(Gift::default());
         }
         // The bulbs it waited for came: nobody else should send any by
         // surprise. The other offers already here stay to be answered.
         self.go_hidden();
-        Ok(p.offer.bulbs)
+        Ok(p.offer.gift)
     }
 
     /// Let time pass: visibility, computers, offers and the wait for an
@@ -833,6 +911,86 @@ mod tests {
         }
     }
 
+    fn cover(id: &str, hub: &str, kind: CoverKind) -> Cover {
+        Cover {
+            id: id.into(),
+            hub: hub.into(),
+            name: "Baie vitrée".into(),
+            model: "Volet".into(),
+            ip: "192.168.1.40".into(),
+            port: 8443,
+            kind,
+            positionable: true,
+            favorite: Some(40),
+        }
+    }
+
+    /// One curtain of every family.
+    fn covers() -> Vec<Cover> {
+        vec![
+            cover(
+                "somfy:io://2001-1234-5678/1",
+                "somfy:2001-1234-5678",
+                CoverKind::Somfy {
+                    url: "io://2001-1234-5678/1".into(),
+                },
+            ),
+            cover(
+                "tuya:bf12",
+                "tuya:bf12",
+                CoverKind::Tuya {
+                    version: "3.3".into(),
+                },
+            ),
+            cover(
+                "shelly:aabb:0",
+                "shelly:aabb",
+                CoverKind::Shelly {
+                    channel: 0,
+                    generation: 2,
+                },
+            ),
+            cover(
+                "dirigera:b1_1",
+                "dirigera:hub",
+                CoverKind::Dirigera {
+                    device: "b1_1".into(),
+                },
+            ),
+            cover(
+                "powerview:s1:4",
+                "powerview:s1",
+                CoverKind::PowerView {
+                    shade: 4,
+                    shape: 7,
+                    generation: 3,
+                },
+            ),
+            cover(
+                "motion:aabbccddeeff0001",
+                "motion:aabbccddeeff",
+                CoverKind::Motion {
+                    mac: "aabbccddeeff0001".into(),
+                    device_type: "10000000".into(),
+                },
+            ),
+            cover(
+                "bond:ZZ1:d1",
+                "bond:ZZ1",
+                CoverKind::Bond {
+                    device: "d1".into(),
+                },
+            ),
+        ]
+    }
+
+    fn bulbs(bulbs: Vec<SharedBulb>) -> Gift {
+        Gift {
+            bulbs,
+            covers: Vec::new(),
+        }
+    }
+
     /// Two computers, `a` at .1 and `b` at .2.
     fn pair() -> (Inner, Inner) {
         (
@@ -857,6 +1015,16 @@ mod tests {
     }
 
     fn offer_bytes(from: &str, to: &str, gift: &str, bulbs: Vec<SharedBulb>) -> Vec<u8> {
+        full_offer_bytes(from, to, gift, bulbs, Vec::new())
+    }
+
+    fn full_offer_bytes(
+        from: &str,
+        to: &str,
+        gift: &str,
+        bulbs: Vec<SharedBulb>,
+        covers: Vec<Cover>,
+    ) -> Vec<u8> {
         Packet {
             share: PROTOCOL,
             id: from.into(),
@@ -865,6 +1033,7 @@ mod tests {
                 host: "PC".into(),
                 to: to.into(),
                 bulbs,
+                covers,
             },
         }
         .encode()
@@ -882,6 +1051,7 @@ mod tests {
                 host: "Salon".into(),
                 to: "b".into(),
                 bulbs: vec![bulb(1), bulb(2)],
+                covers: covers(),
             },
             Say::Answer {
                 gift: "g".into(),
@@ -956,8 +1126,17 @@ mod tests {
                 dps: Default::default(),
             };
         }
-        let bytes = offer_bytes("a", "b", "g", bulbs);
-        assert!(bytes.len() <= MAX_DATAGRAM / 2 + 4096, "{}", bytes.len());
+        let shutters = (0..MAX_COVERS).map(|n| {
+            let url = format!("io://2001-1234-5678/1234{n:04}#1");
+            cover(
+                &format!("somfy:{url}"),
+                "somfy:2001-1234-5678",
+                CoverKind::Somfy { url },
+            )
+        });
+        let bytes = full_offer_bytes("a", "b", "g", bulbs, shutters.collect());
+        assert!(bytes.len() <= MAX_DATAGRAM, "{}", bytes.len());
+        assert!(Packet::decode(&bytes).is_some());
     }
 
     #[test]
@@ -991,12 +1170,12 @@ mod tests {
             t0,
         );
         let offer = &b.status(t0).offers[0];
-        assert_eq!(offer.bulbs.len(), 3);
-        let json = serde_json::to_string(&offer.bulbs).unwrap();
+        assert_eq!(offer.gift.bulbs.len(), 3);
+        let json = serde_json::to_string(&offer.gift.bulbs).unwrap();
         assert!(!json.contains("secret"), "{json}");
         assert!(!json.contains("c1c1"), "{json}");
         // The family and where it lives on the bridge come through.
-        assert!(matches!(&offer.bulbs[0].kind, DeviceKind::Hue { light, .. } if light == "3"));
+        assert!(matches!(&offer.gift.bulbs[0].kind, DeviceKind::Hue { light, .. } if light == "3"));
     }
 
     #[test]
@@ -1074,7 +1253,7 @@ mod tests {
         let mut odd = bulb(1);
         odd.name = format!("\u{202E}{}\u{7}", "é".repeat(200));
         b.hear(&offer_bytes("a", "b", "g", vec![odd, bulb(1)]), addr(1), t0);
-        let bulbs = &b.status(t0).offers[0].bulbs;
+        let bulbs = &b.status(t0).offers[0].gift.bulbs;
         assert_eq!(bulbs.len(), 1, "the same bulb twice is kept once");
         assert_eq!(bulbs[0].name, "é".repeat(MAX_NAME));
     }
@@ -1093,19 +1272,19 @@ mod tests {
                 host: "PC-B".into()
             }]
         );
-        a.send("b", vec![bulb(1)], "g1".into(), t0).unwrap();
+        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         assert_eq!(a.status(t0).sent, vec![("b".into(), Sent::Waiting)]);
         relay(&mut a, addr(1), &mut b, addr(2), t0);
         let offer = b.status(t0).offers[0].clone();
         assert_eq!(offer.host, "PC-A");
-        assert_eq!(offer.bulbs, vec![bulb(1)]);
+        assert_eq!(offer.gift.bulbs, vec![bulb(1)]);
         // Sent again a second later, read once.
         assert!(a.outgoing(t0 + ms(500)).is_empty());
         relay(&mut a, addr(1), &mut b, addr(2), t0 + ms(1000));
         assert_eq!(b.offers.len(), 1);
         // Accepted: the bulbs come back, and b hides.
         let got = b.answer(&offer.id, true, t0 + ms(1100)).unwrap();
-        assert_eq!(got, vec![bulb(1)]);
+        assert_eq!(got, bulbs(vec![bulb(1)]));
         assert_eq!(b.status(t0).visible_left, None);
         relay(&mut b, addr(2), &mut a, addr(1), t0 + ms(1100));
         let st = a.status(t0 + ms(1100));
@@ -1123,7 +1302,7 @@ mod tests {
         let (mut a, mut b) = pair();
         b.set_visible(true, t0);
         relay(&mut b, addr(2), &mut a, addr(1), t0);
-        a.send("b", vec![bulb(1)], "g1".into(), t0).unwrap();
+        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         relay(&mut a, addr(1), &mut b, addr(2), t0);
         let id = b.offers[0].offer.id.clone();
         assert!(b.answer(&id, false, t0).unwrap().is_empty());
@@ -1143,7 +1322,7 @@ mod tests {
         let (mut a, mut b) = pair();
         b.set_visible(true, t0);
         relay(&mut b, addr(2), &mut a, addr(1), t0);
-        a.send("b", vec![bulb(1)], "g1".into(), t0).unwrap();
+        a.send("b", bulbs(vec![bulb(1)]), "g1".into(), t0).unwrap();
         let v = a.version;
         a.tick(t0 + GIVE_UP);
         assert!(a.version > v);
@@ -1155,13 +1334,13 @@ mod tests {
         );
         // Sending to a computer no longer heard fails at once.
         assert_eq!(
-            a.send("b", vec![bulb(1)], "g2".into(), t0 + GIVE_UP)
+            a.send("b", bulbs(vec![bulb(1)]), "g2".into(), t0 + GIVE_UP)
                 .unwrap_err()
                 .code,
             "share_gone"
         );
         assert_eq!(
-            a.send("nobody", vec![bulb(1)], "g3".into(), t0)
+            a.send("nobody", bulbs(vec![bulb(1)]), "g3".into(), t0)
                 .unwrap_err()
                 .code,
             "share_gone"
@@ -1312,6 +1491,140 @@ mod tests {
         let t0 = Instant::now();
         b.set_visible(true, t0);
         b.hear(&offer_bytes("a", "b", "g", bulbs.clone()), addr(1), t0);
-        assert_eq!(b.offers[0].offer.bulbs, bulbs);
+        assert_eq!(b.offers[0].offer.gift.bulbs, bulbs);
+    }
+
+    /// What the curtains of `offered` become on a computer that takes them,
+    /// or none when the offer is dropped whole.
+    fn received(offered: Vec<Cover>) -> Option<Vec<Cover>> {
+        let t0 = Instant::now();
+        let (_, mut b) = pair();
+        b.set_visible(true, t0);
+        let bytes = full_offer_bytes("a", "b", "g", vec![bulb(1)], offered);
+        b.hear(&bytes, addr(1), t0);
+        b.offers.pop().map(|o| o.offer.gift.covers)
+    }
+
+    #[test]
+    fn curtains_of_every_family_travel_without_a_secret() {
+        use lueur_core::cover::{CoverHub, Family, tuya::TuyaCover};
+        let mut cfg = AppConfig {
+            covers: covers(),
+            ..AppConfig::default()
+        };
+        cfg.pairings.covers = vec![CoverHub {
+            family: Family::Somfy,
+            id: "somfy:2001-1234-5678".into(),
+            name: "TaHoma".into(),
+            ip: "192.168.1.40".into(),
+            port: 8443,
+            credential: "somfy-secret".into(),
+            cert: "c1".repeat(32),
+        }];
+        cfg.pairings.tuya_covers = vec![TuyaCover {
+            id: "bf12".into(),
+            name: "Rideau".into(),
+            key: "tuya-secret".into(),
+            product: String::new(),
+            dps: Default::default(),
+        }];
+        let sent = covers_of(&cfg);
+        assert_eq!(sent, covers());
+        let bytes = full_offer_bytes("a", "b", "g", Vec::new(), sent.clone());
+        let json = String::from_utf8(bytes).unwrap();
+        assert!(!json.contains("secret") && !json.contains("c1c1"), "{json}");
+        assert_eq!(received(sent), Some(covers()));
+    }
+
+    #[test]
+    fn a_room_with_curtains_alone_can_be_sent() {
+        let t0 = Instant::now();
+        let (mut a, mut b) = pair();
+        b.set_visible(true, t0);
+        relay(&mut b, addr(2), &mut a, addr(1), t0);
+        let gift = Gift {
+            bulbs: Vec::new(),
+            covers: covers(),
+        };
+        a.send("b", gift.clone(), "g1".into(), t0).unwrap();
+        relay(&mut a, addr(1), &mut b, addr(2), t0);
+        let id = b.offers[0].offer.id.clone();
+        assert_eq!(b.answer(&id, true, t0).unwrap(), gift);
+        assert_eq!(
+            a.send("b", Gift::default(), "g2".into(), t0)
+                .unwrap_err()
+                .code,
+            "share_no_bulbs"
+        );
+    }
+
+    #[test]
+    fn a_curtain_not_fit_to_keep_spoils_the_offer() {
+        let bad = |change: fn(&mut Cover)| {
+            let mut c = covers().remove(0);
+            change(&mut c);
+            received(vec![c])
+        };
+        assert!(bad(|_| {}).is_some());
+        assert!(bad(|c| c.ip = "8.8.8.8".into()).is_none());
+        assert!(bad(|c| c.ip = "box.example.com".into()).is_none());
+        assert!(bad(|c| c.id = String::new()).is_none());
+        // Another family's id, to pass for one of the curtains here.
+        assert!(bad(|c| c.id = "tuya:bf12".into()).is_none());
+        assert!(bad(|c| c.hub = "bond:ZZ1".into()).is_none());
+        assert!(bad(|c| c.id = format!("somfy:{}", "x".repeat(MAX_DEVICE))).is_none());
+        assert!(bad(|c| c.kind = CoverKind::Somfy { url: "a\nb".into() }).is_none());
+        assert!(bad(|c| c.kind = CoverKind::Somfy { url: String::new() }).is_none());
+        let many = |n: usize| {
+            (0..n)
+                .map(|n| Cover {
+                    id: format!("bond:ZZ1:{n}"),
+                    ..covers().remove(6)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(received(many(MAX_COVERS)).is_some());
+        assert!(received(many(MAX_COVERS + 1)).is_none());
+        // One that would be refused is left behind rather than sent.
+        let mut cfg = AppConfig {
+            covers: many(MAX_COVERS + 9),
+            ..AppConfig::default()
+        };
+        cfg.covers[0].ip = "8.8.8.8".into();
+        let sent = covers_of(&cfg);
+        assert_eq!(sent.len(), MAX_COVERS);
+        assert_eq!(received(sent.clone()), Some(sent));
+    }
+
+    #[test]
+    fn a_curtains_name_is_cleaned_and_it_comes_once() {
+        let mut c = covers().remove(2);
+        c.name = format!("\u{202E}{}\u{7}", "é".repeat(200));
+        let got = received(vec![c, covers().remove(2)]).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "é".repeat(MAX_NAME));
+    }
+
+    /// A Lueur from before the curtains sends offers without the field, and
+    /// reads ours as if it were not there.
+    #[test]
+    fn offers_pass_between_this_version_and_the_ones_before() {
+        let old = offer_bytes("a", "b", "g", vec![bulb(1)]);
+        assert!(!String::from_utf8(old.clone()).unwrap().contains("covers"));
+        assert!(Packet::decode(&old).is_some());
+
+        #[derive(Deserialize)]
+        struct OldPacket {
+            #[serde(flatten)]
+            say: OldSay,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "say", rename_all = "lowercase")]
+        enum OldSay {
+            Offer { bulbs: Vec<SharedBulb> },
+        }
+        let new = full_offer_bytes("a", "b", "g", vec![bulb(1)], covers());
+        let OldSay::Offer { bulbs } = serde_json::from_slice::<OldPacket>(&new).unwrap().say;
+        assert_eq!(bulbs, vec![bulb(1)]);
     }
 }

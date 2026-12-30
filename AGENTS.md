@@ -41,8 +41,8 @@ cargo audit
 
 A development build started with `LUEUR_DATA_DIR` never touches your
 settings and skips the single-instance lock, so it runs beside the
-installed Lueur. `LUEUR_START_VIEW` (`lighting`, `room`, `bulbs`,
-`share`, `settings`) opens it on a page, and on Windows `scripts/dev/snap.ps1` saves
+installed Lueur. `LUEUR_START_VIEW` (`lighting`, `covers`, `room`,
+`devices`, `share`, `settings`) opens it on a page, and on Windows `scripts/dev/snap.ps1` saves
 a picture of its window; see *Develop* in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -80,7 +80,7 @@ CI runs all of the checks above; a change is done when they pass.
 - Reuse the tokens in `crates/lueur-gpui/src/theme.rs` and the controls in
   `crates/lueur-gpui/src/ui/` before writing new ones.
 - A bulb is called by its name or brand where its light is shown, never by
-  its address (`crates/lueur-gpui/src/views/bulbs/brands.rs`).
+  its address (`crates/lueur-gpui/src/views/devices/brands.rs`).
 - Every control is reachable with Tab and tells assistive technology what
   it is, what it is called and what state it is in, through GPUI's
   AccessKit integration (`.role()`, `.aria_label()` and the like). The

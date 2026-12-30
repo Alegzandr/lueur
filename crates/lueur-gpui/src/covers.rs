@@ -1,16 +1,18 @@
 //! The curtains and shutters as the window follows them: where each stands,
-//! where it was last sent, and the actions the pages share.
+//! where it was last sent, what a search found, and the actions on them.
 //!
 //! A motor takes most of a minute to travel, and many hubs only say where
 //! it is once it has stopped. So a cover sent somewhere is shown on its way
 //! there until its hub says it arrived, or enough time has passed.
 
 use crate::i18n::{self, Lang};
-use crate::state::{Lueur, View};
-use gpui::{Context, SharedString, Task};
-use lueur_core::cover::{Cover, CoverCommand, CoverState, Family};
+use crate::state::{Lueur, View, model};
+use gpui::{App, Context, SharedString, Task, Window};
+use lueur_core::cover::{Cover, CoverCommand, CoverHub, CoverState, Family};
+use lueur_shell::covers::Standing;
 use lueur_shell::service;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How long a cover is taken to be on its way without word from its hub.
@@ -21,6 +23,8 @@ const EVERY: Duration = Duration::from_secs(30);
 /// How long the slider rests before the motor is sent: it would otherwise
 /// start and stop all along a drag.
 const REST: Duration = Duration::from_millis(500);
+/// How long a search listens.
+const SEARCH_MS: u64 = 3000;
 
 /// Where a cover was last sent.
 #[derive(Clone, Copy)]
@@ -54,7 +58,18 @@ pub struct Covers {
     /// The covers added since, not asked about yet.
     fresh: Vec<String>,
     /// The slider moves waiting for the pointer to rest.
-    waiting: HashMap<String, Task<()>>,
+    resting: HashMap<String, Task<()>>,
+    /// Those this computer has no pairing or key for.
+    unlinked: Vec<String>,
+    /// What the last search found, those of the room included.
+    pub found: Vec<Cover>,
+    /// The hubs it found waiting to be paired.
+    pub waiting: Vec<CoverHub>,
+    pub searching: bool,
+    pub searched: bool,
+    /// Another search was asked for while one ran: it follows, since what
+    /// called for it, a hub paired or a sign-in, came too late for that one.
+    again: Option<bool>,
 }
 
 /// What a cover does now, to show and to say.
@@ -64,6 +79,8 @@ pub enum Doing {
     Asking,
     /// Its hub did not answer.
     Silent,
+    /// Its hub is not paired with this computer.
+    Unlinked,
     /// It answers, but never says where it is.
     Unsaid,
     /// On its way, to this opening when known.
@@ -71,8 +88,53 @@ pub enum Doing {
     At(u8),
 }
 
+/// The favourite position of a cover: one for each, wherever it is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Favorite {
+    /// Kept here, for a motor that keeps none.
+    Kept(u8),
+    /// Kept by the motor, as Somfy's My, at this opening when it says.
+    Motor(Option<u8>),
+}
+
+impl Favorite {
+    pub fn position(self) -> Option<u8> {
+        match self {
+            Favorite::Kept(p) => Some(p),
+            Favorite::Motor(p) => p,
+        }
+    }
+}
+
 impl Covers {
+    /// The favourite of `cover`, if it has one. The motor's own comes first
+    /// where it can be set, so its remote and Lueur never disagree; one that
+    /// can only be recalled gives way to a position kept here.
+    pub fn favorite(&self, cover: &Cover) -> Option<Favorite> {
+        let preset = self.states.get(&cover.id).and_then(|s| s.preset);
+        let own = preset.map(|p| Favorite::Motor(p.position));
+        if preset.is_some_and(|p| p.settable) {
+            return own;
+        }
+        cover
+            .favorite
+            .filter(|_| cover.positionable)
+            .map(Favorite::Kept)
+            .or(own)
+    }
+
+    /// Whether the motor of `id` takes its favourite from here.
+    pub fn keeps_its_own(&self, id: &str) -> bool {
+        self.states
+            .get(id)
+            .and_then(|s| s.preset)
+            .is_some_and(|p| p.settable)
+    }
+
     pub fn doing(&self, id: &str) -> Doing {
+        if self.unlinked.iter().any(|u| u == id) {
+            return Doing::Unlinked;
+        }
         let state = self.states.get(id);
         if let Some(sent) = self.sent.get(id)
             && state.is_none_or(|s| s.position.is_some())
@@ -98,8 +160,8 @@ impl Covers {
             .or_else(|| self.states.get(id)?.position)
     }
 
-    /// Take the states a search or a question brought back.
-    fn take(&mut self, states: BTreeMap<String, CoverState>, now: Instant) {
+    /// Take the answer to where they stand.
+    fn take(&mut self, Standing { states, unlinked }: Standing, now: Instant) {
         self.sent.retain(|id, sent| {
             if now.saturating_duration_since(sent.at) >= TRAVEL {
                 return false;
@@ -108,6 +170,7 @@ impl Covers {
                 Some(CoverState {
                     position: Some(p),
                     moving,
+                    ..
                 }) => {
                     // Still again after it was seen moving: it arrived, or
                     // was stopped on the way by another remote.
@@ -119,6 +182,8 @@ impl Covers {
             }
         });
         self.states = states;
+        self.sent.retain(|id, _| !unlinked.contains(id));
+        self.unlinked = unlinked;
         self.answered = true;
         self.fresh.clear();
     }
@@ -130,6 +195,7 @@ pub fn doing_text(lang: Lang, doing: Doing) -> SharedString {
     match doing {
         Doing::Asking => t("pair_checking"),
         Doing::Silent => t("cover_silent"),
+        Doing::Unlinked => t("cover_unlinked"),
         Doing::Unsaid => t("cover_unsaid"),
         Doing::Moving(_) => t("cover_moving"),
         Doing::At(100) => t("cover_open"),
@@ -169,10 +235,11 @@ pub fn name_or_number(lang: Lang, name: &str, taken: &[String]) -> String {
 }
 
 impl Lueur {
-    /// Ask the covers where they stand, when a page shows them and enough
-    /// time has passed: every poll while one is on its way, seldom at rest.
+    /// Ask the covers where they stand, when their page shows, or Lighting,
+    /// whose scenes keep it, and enough time has passed: every poll while one
+    /// is on its way, seldom at rest.
     pub fn poll_covers(&mut self, cx: &mut Context<Self>) {
-        let shown = matches!(self.view, View::Lighting | View::Bulbs);
+        let shown = matches!(self.view, View::Lighting | View::Covers | View::Devices);
         if !shown || self.config.covers.is_empty() {
             return;
         }
@@ -185,7 +252,12 @@ impl Lueur {
 
     /// Ask the covers where they stand now.
     pub fn refresh_covers(&mut self, cx: &mut Context<Self>) {
-        if self.covers.asking || self.config.covers.is_empty() {
+        if self.config.covers.is_empty() {
+            return;
+        }
+        if self.covers.asking {
+            // What called for it may be too recent for that answer.
+            self.covers.asked = None;
             return;
         }
         self.covers.asking = true;
@@ -209,8 +281,11 @@ impl Lueur {
             return;
         }
         for (id, command) in &moves {
+            if self.covers.unlinked.contains(id) {
+                continue;
+            }
             // A later command wins over a slider still waiting to rest.
-            self.covers.waiting.remove(id);
+            self.covers.resting.remove(id);
             let Some(cover) = self.config.covers.iter().find(|c| c.id == *id) else {
                 continue;
             };
@@ -218,6 +293,18 @@ impl Lueur {
                 CoverCommand::Open => 100,
                 CoverCommand::Close => 0,
                 CoverCommand::Position(p) => p,
+                CoverCommand::Favorite => {
+                    let preset = self.covers.states.get(id).and_then(|s| s.preset);
+                    match preset.and_then(|p| p.position) {
+                        Some(p) => p,
+                        // It never says where that is.
+                        None => {
+                            self.covers.sent.remove(id);
+                            continue;
+                        }
+                    }
+                }
+                CoverCommand::KeepFavorite(_) => continue,
                 CoverCommand::Stop => {
                     self.covers.sent.remove(id);
                     continue;
@@ -271,6 +358,112 @@ impl Lueur {
         self.move_covers(moves, cx);
     }
 
+    /// What brings `cover` to its favourite, if it has one.
+    fn to_favorite(&self, cover: &Cover) -> Option<(String, CoverCommand)> {
+        let command = match self.covers.favorite(cover)? {
+            Favorite::Kept(p) => CoverCommand::Position(p),
+            Favorite::Motor(_) => CoverCommand::Favorite,
+        };
+        Some((cover.id.clone(), command))
+    }
+
+    /// Bring a cover to its favourite position.
+    pub fn favorite_cover(&mut self, id: &str, cx: &mut Context<Self>) {
+        let cover = self.config.covers.iter().find(|c| c.id == id);
+        let moves = cover.and_then(|c| self.to_favorite(c));
+        self.move_covers(moves.into_iter().collect(), cx);
+    }
+
+    /// Bring every cover that has a favourite to it. The others stay.
+    pub fn favorite_all_covers(&mut self, cx: &mut Context<Self>) {
+        let moves = self
+            .config
+            .covers
+            .iter()
+            .filter_map(|c| self.to_favorite(c))
+            .collect();
+        self.move_covers(moves, cx);
+    }
+
+    /// Make `to` the favourite of a cover, or forget the one kept here. A
+    /// motor that keeps its own takes it, so its remote goes there too.
+    pub fn keep_favorite(&mut self, id: &str, to: Option<u8>, cx: &mut Context<Self>) {
+        let Some(cover) = self.config.covers.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let (name, before) = (cover.name.clone(), self.covers.favorite(cover));
+        let id = id.to_string();
+        if !self.covers.keeps_its_own(&id) {
+            let before = cover.favorite;
+            self.edit(cx, |c| {
+                if let Some(cover) = c.covers.iter_mut().find(|c| c.id == id) {
+                    cover.favorite = to;
+                }
+            });
+            self.say_favorite("cover_favorite_kept", id, name, to, Some(before), cx);
+            return;
+        }
+        let Some(to) = to else { return };
+        let before = before.and_then(Favorite::position);
+        let moves = vec![(id.clone(), CoverCommand::KeepFavorite(to))];
+        self.run_then(
+            cx,
+            move |s| service::move_covers(s, &moves),
+            move |this, result, cx| match result {
+                Ok(res) if res.failures.is_empty() => {
+                    // Shown at once: the box may take a while to say so.
+                    if let Some(preset) = this
+                        .covers
+                        .states
+                        .get_mut(&id)
+                        .and_then(|s| s.preset.as_mut())
+                    {
+                        preset.position = Some(to);
+                    }
+                    let undo = before.map(Some);
+                    this.say_favorite("cover_my_kept", id, name, Some(to), undo, cx);
+                }
+                Ok(res) => {
+                    let e = lueur_shell::error::AppError::new("cover_unreachable")
+                        .subject(res.failures.join(", "));
+                    this.fail(&e, cx);
+                }
+                Err(e) => this.fail(&e, cx),
+            },
+        );
+    }
+
+    /// Say what the favourite of a cover is now. `undo` is what it was, when
+    /// it can be given back.
+    fn say_favorite(
+        &mut self,
+        what: &str,
+        id: String,
+        name: String,
+        to: Option<u8>,
+        undo: Option<Option<u8>>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = match to {
+            Some(p) => {
+                let n = i18n::pct(self.lang(), f32::from(p) / 100.0);
+                i18n::fill(&self.t(what), &[("name", &name), ("n", &n)])
+            }
+            None => i18n::fill(&self.t("cover_favorite_dropped"), &[("name", &name)]),
+        };
+        match undo {
+            Some(before) => {
+                let undo = Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let id = id.clone();
+                    model(cx).update(cx, |l, cx| l.keep_favorite(&id, before, cx));
+                });
+                let label = self.t("undo");
+                self.inform_with(text, label, undo, cx);
+            }
+            None => self.inform(text, cx),
+        }
+    }
+
     /// Set how far a cover is open from its slider: shown at once, sent once
     /// the slider rests.
     pub fn slide_cover(&mut self, id: String, to: u8, cx: &mut Context<Self>) {
@@ -284,7 +477,7 @@ impl Lueur {
                 this.move_covers(vec![(id, CoverCommand::Position(to))], cx);
             });
         });
-        self.covers.waiting.insert(key, task);
+        self.covers.resting.insert(key, task);
     }
 
     /// Add covers to the room, each with a name.
@@ -310,12 +503,46 @@ impl Lueur {
         });
     }
 
-    /// Take the covers' states a search brought back.
-    pub fn note_covers(&mut self, states: BTreeMap<String, CoverState>, cx: &mut Context<Self>) {
-        for (id, state) in states {
-            self.covers.states.insert(id, state);
+    /// Look for covers and hubs on the network. `quiet` keeps a failure of
+    /// the search at launch from showing.
+    pub fn search_covers(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        if self.covers.searching {
+            let before = self.covers.again.unwrap_or(true);
+            self.covers.again = Some(before && quiet);
+            return;
         }
+        self.covers.searching = true;
         cx.notify();
+        self.run_then(
+            cx,
+            |s| service::discover_covers(s, Some(SEARCH_MS)),
+            move |this, result, cx| {
+                this.covers.searching = false;
+                match result {
+                    Ok(found) => {
+                        this.covers.searched = true;
+                        this.covers.found = found.covers;
+                        this.covers.waiting = found.waiting;
+                        this.covers.states.extend(found.states);
+                        // Those of the room may answer elsewhere now, and a
+                        // hub paired since has linked its own.
+                        this.reload_config(cx);
+                        this.refresh_covers(cx);
+                    }
+                    Err(e) if quiet => log::warn!("cannot search for covers: {e}"),
+                    Err(e) => {
+                        // Still a search done: the page looks by itself
+                        // until there was one.
+                        this.covers.searched = true;
+                        this.fail(&e, cx);
+                    }
+                }
+                cx.notify();
+                if let Some(quiet) = this.covers.again.take() {
+                    this.search_covers(quiet, cx);
+                }
+            },
+        );
     }
 
     /// Where each cover stands or is going, for a scene to bring back.
@@ -333,6 +560,7 @@ impl Lueur {
         let moves = openings
             .iter()
             .filter(|(id, _)| self.config.covers.iter().any(|c| c.id == **id))
+            .filter(|(id, _)| !self.covers.unlinked.contains(id))
             .filter(|(id, to)| {
                 self.covers
                     .opening(id)
@@ -348,15 +576,20 @@ impl Lueur {
 mod tests {
     use super::*;
 
-    fn at(position: u8, moving: bool) -> BTreeMap<String, CoverState> {
-        [(
+    fn at(position: u8, moving: bool) -> Standing {
+        let states = [(
             "a".to_string(),
             CoverState {
                 position: Some(position),
                 moving,
+                preset: None,
             },
         )]
-        .into()
+        .into();
+        Standing {
+            states,
+            unlinked: Vec::new(),
+        }
     }
 
     fn sent(to: u8, at: Instant) -> Covers {
@@ -409,10 +642,73 @@ mod tests {
     fn silence_is_told_apart_from_a_motor_that_never_says() {
         let mut covers = Covers::default();
         assert_eq!(covers.doing("a"), Doing::Asking);
-        covers.take(BTreeMap::new(), Instant::now());
+        covers.take(Standing::default(), Instant::now());
         assert_eq!(covers.doing("a"), Doing::Silent);
         covers.states.insert("a".into(), CoverState::default());
         assert_eq!(covers.doing("a"), Doing::Unsaid);
+    }
+
+    #[test]
+    fn a_cover_not_linked_here_says_so_and_never_moves() {
+        let mut covers = sent(100, Instant::now());
+        covers.take(
+            Standing {
+                states: BTreeMap::new(),
+                unlinked: vec!["a".into()],
+            },
+            Instant::now(),
+        );
+        assert_eq!(covers.doing("a"), Doing::Unlinked);
+        assert_eq!(covers.opening("a"), None);
+        // Its hub paired since.
+        covers.take(at(30, false), Instant::now());
+        assert_eq!(covers.doing("a"), Doing::At(30));
+    }
+
+    #[test]
+    fn a_cover_has_one_favourite_wherever_it_is_kept() {
+        use lueur_core::cover::{CoverKind, Preset};
+        let mut cover = Cover {
+            id: "a".into(),
+            hub: "h".into(),
+            name: "Salon".into(),
+            model: String::new(),
+            ip: "192.168.1.2".into(),
+            port: 8443,
+            kind: CoverKind::Somfy { url: "x".into() },
+            positionable: true,
+            favorite: None,
+        };
+        let mut covers = Covers::default();
+        let preset = |covers: &mut Covers, preset| {
+            covers.states.insert(
+                "a".into(),
+                CoverState {
+                    position: Some(0),
+                    moving: false,
+                    preset,
+                },
+            );
+        };
+        assert_eq!(covers.favorite(&cover), None);
+        cover.favorite = Some(40);
+        // Known even while its hub is silent.
+        assert_eq!(covers.favorite(&cover), Some(Favorite::Kept(40)));
+        // One the motor can only recall gives way, one it can be given wins.
+        preset(&mut covers, Some(Preset::default()));
+        assert_eq!(covers.favorite(&cover), Some(Favorite::Kept(40)));
+        let my = Preset {
+            position: Some(60),
+            settable: true,
+        };
+        preset(&mut covers, Some(my));
+        assert_eq!(covers.favorite(&cover), Some(Favorite::Motor(Some(60))));
+        // A motor that takes no position cannot go to one kept here.
+        cover.positionable = false;
+        preset(&mut covers, None);
+        assert_eq!(covers.favorite(&cover), None);
+        preset(&mut covers, Some(Preset::default()));
+        assert_eq!(covers.favorite(&cover), Some(Favorite::Motor(None)));
     }
 
     #[test]

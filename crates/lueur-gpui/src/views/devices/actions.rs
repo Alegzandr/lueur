@@ -1,4 +1,4 @@
-//! What the Bulbs page changes in the room: adding lights for bulbs, giving a
+//! What the Devices page changes in the room: adding lights for bulbs, giving a
 //! light a bulb or taking it back, renaming and removing lights, and the
 //! identify flash.
 //!

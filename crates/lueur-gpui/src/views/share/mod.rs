@@ -1,5 +1,5 @@
-//! The Share page: sending this computer's bulbs to another one running Lueur
-//! on the network, receiving theirs, and the configuration file.
+//! The Share page: sending this computer's bulbs and curtains to another one
+//! running Lueur on the network, receiving theirs, and the configuration file.
 //!
 //! The page is split down the middle, Receive on the left and Send on the
 //! right, so both halves of the journey show at once without scrolling. The
@@ -12,20 +12,22 @@
 mod actions;
 pub mod merge;
 
+use crate::covers::family_name as cover_brand;
 use crate::i18n::{self, Lang, fill, t, tn};
-use crate::state::{Lueur, View, model, offer_title};
+use crate::state::{Count, Lueur, View, model, offer_title};
 use crate::theme::{Theme, size, theme};
 use crate::ui;
-use crate::views::bulbs::brands::{brand, family_name};
-use crate::views::bulbs::controls::{Look, btn, spinner};
+use crate::views::devices::brands::{brand, family_name};
+use crate::views::devices::controls::{Look, btn, spinner};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, FontWeight,
     IntoElement, Render, Role, SharedString, Stateful, Task, Window, div, ease_in_out, prelude::*,
     px,
 };
 use lueur_core::config::AppConfig;
-use lueur_shell::share::{self, Offer, Sent, ShareStatus, SharedBulb, VISIBLE_FOR, Visible};
-use merge::merge;
+use lueur_core::cover::{Cover, Family, Pairing};
+use lueur_shell::share::{self, Gift, Offer, Sent, ShareStatus, SharedBulb, VISIBLE_FOR, Visible};
+use merge::{merge, rename_known};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -148,7 +150,7 @@ impl SharePage {
                         cx.notify();
                     });
                     match result {
-                        Ok(bulbs) if accept => take_bulbs(l, &bulbs, cx),
+                        Ok(gift) if accept => take_gift(l, &gift, cx),
                         Ok(_) => {}
                         Err(e) => l.fail(&e, cx),
                     }
@@ -167,12 +169,26 @@ impl SharePage {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let title: SharedString = offer_title(s.lang, &offer.host, offer.bulbs.len()).into();
+        let title: SharedString = offer_title(s.lang, &offer.host, Count::of(&offer.gift)).into();
         let known = |b: &SharedBulb| s.known.contains(&b.device_id);
+        let known_cover = |c: &Cover| s.known_covers.contains(&c.id);
+        let Gift { bulbs, covers } = &offer.gift;
         let in_room = t(cx, "share_in_room");
-        let rows = offer.bulbs.iter().enumerate().map(|(i, b)| {
-            let label = brand(b.kind.family(), &b.model);
-            let named = !b.name.trim().is_empty();
+        // Each with its glyph, its name, its brand, and whether it is here.
+        let lines: Vec<(&str, &str, String, bool)> = bulbs
+            .iter()
+            .map(|b| {
+                let label = brand(b.kind.family(), &b.model);
+                ("bulb", b.name.as_str(), label, known(b))
+            })
+            .chain(covers.iter().map(|c| {
+                let label = cover_brand(c.kind.family()).to_string();
+                ("blinds", c.name.as_str(), label, known_cover(c))
+            }))
+            .collect();
+        let rows = lines.into_iter().enumerate().map(|(i, line)| {
+            let (glyph, name, label, here) = line;
+            let named = !name.trim().is_empty();
             div()
                 .flex()
                 .items_center()
@@ -180,7 +196,7 @@ impl SharePage {
                 .px(px(size::S3))
                 .py(px(6.0))
                 .when(i > 0, |d| d.border_t_1().border_color(theme.separator))
-                .child(ui::icon("bulb", 14.0, false, theme.text_3))
+                .child(ui::icon(glyph, 14.0, false, theme.text_3))
                 .child(
                     div()
                         .flex_1()
@@ -188,7 +204,11 @@ impl SharePage {
                         .truncate()
                         .text_size(px(size::T_MD))
                         .text_color(theme.text)
-                        .child(if named { b.name.clone() } else { label.clone() })
+                        .child(if named {
+                            name.to_string()
+                        } else {
+                            label.clone()
+                        })
                         .when(named && !label.is_empty(), |d| {
                             d.child(
                                 div()
@@ -201,7 +221,7 @@ impl SharePage {
                             .items_baseline()
                         }),
                 )
-                .when(known(b), |d| {
+                .when(here, |d| {
                     d.child(
                         div()
                             .flex_none()
@@ -217,35 +237,46 @@ impl SharePage {
 
         // What accepting does, said only for what the offer holds.
         let mut what: Vec<SharedString> = Vec::new();
-        if offer.bulbs.iter().any(known) {
+        if bulbs.iter().any(known) {
             what.push(t(cx, "share_offer_known"));
         }
-        if offer.bulbs.iter().any(|b| !known(b)) {
+        if bulbs.iter().any(|b| !known(b)) {
             what.push(t(cx, "share_offer_new"));
+        }
+        if covers.iter().any(known_cover) {
+            what.push(t(cx, "share_offer_covers_known"));
+        }
+        if covers.iter().any(|c| !known_cover(c)) {
+            what.push(t(cx, "share_offer_covers_new"));
         }
         let what: SharedString = what.join(" ").into();
 
         // Keys never travel (nor a Hue bridge's pinned certificate): a new
         // bulb that needs one says where it gets it here.
-        let new_families: Vec<&str> = offer
-            .bulbs
+        let new_families: Vec<&str> = bulbs
             .iter()
             .filter(|b| !known(b))
             .map(|b| b.kind.family())
             .collect();
-        let mut needing: Vec<&str> = ["hue", "nanoleaf", "tuya"]
+        let needing: Vec<&str> = ["hue", "nanoleaf", "tuya"]
             .into_iter()
             .filter(|f| new_families.contains(f))
             .map(family_name)
             .collect();
-        let keys = needing.pop().map(|last| {
-            let brands = if needing.is_empty() {
-                last.to_string()
-            } else {
-                format!("{}{}{last}", needing.join(", "), t(cx, "share_and"))
-            };
-            fill(&t(cx, "share_keys"), &[("brands", &brands)])
-        });
+        let lacking = covers_needing(covers.iter().filter(|c| !known_cover(c)));
+        let and = t(cx, "share_and");
+        let keys: Vec<String> = [("share_keys", needing), ("share_keys_covers", lacking)]
+            .into_iter()
+            .filter_map(|(key, brands)| {
+                let brands = listed(&brands, &and)?;
+                Some(fill(&t(cx, key), &[("brands", &brands)]))
+            })
+            .collect();
+        let accept = match (bulbs.is_empty(), covers.is_empty()) {
+            (_, true) => "share_accept",
+            (true, false) => "share_accept_covers",
+            (false, false) => "share_accept_both",
+        };
 
         let busy = self.answering.contains(&offer.id);
         let page = cx.entity();
@@ -271,7 +302,7 @@ impl SharePage {
             ))
             .child(btn(
                 key("offer-accept"),
-                t(cx, "share_accept"),
+                t(cx, accept),
                 Look::Primary,
                 false,
                 busy,
@@ -302,7 +333,11 @@ impl SharePage {
                     .flex()
                     .items_center()
                     .gap(px(size::S3))
-                    .child(tile("bulb", true, theme))
+                    .child(tile(
+                        if bulbs.is_empty() { "blinds" } else { "bulb" },
+                        true,
+                        theme,
+                    ))
                     .child(
                         div()
                             .id(key("offer-title"))
@@ -325,7 +360,7 @@ impl SharePage {
                             .child(ui::icon("info", 16.0, false, theme.text_3)),
                     ),
             )
-            // The bulbs offered, in a well told by its fill alone.
+            // What is offered, in a well told by its fill alone.
             .child(
                 div()
                     .flex()
@@ -334,7 +369,7 @@ impl SharePage {
                     .bg(theme.sunken)
                     .children(rows),
             )
-            .children(keys.map(|k| {
+            .children(keys.into_iter().map(|k| {
                 div()
                     .text_size(px(size::T_SM))
                     .text_color(theme.text_2)
@@ -430,7 +465,7 @@ impl SharePage {
     /// The right half: the other computers visible now, each with its
     /// button, or how to make one appear.
     fn send_half(&self, s: &Snapshot, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let count = s.bulbs.unwrap_or(0);
+        let count = s.ready.unwrap_or_default();
         let reduce = cx.reduce_motion();
         let body: AnyElement = if s.share.visible.is_empty() {
             still_state(
@@ -459,7 +494,7 @@ impl SharePage {
                 .collect();
             div().flex().flex_col().children(rows).into_any_element()
         };
-        let none_to_send = (s.bulbs == Some(0)).then(|| {
+        let none_to_send = (s.ready == Some(Count::default())).then(|| {
             let lueur = self.lueur.clone();
             div()
                 .flex()
@@ -477,13 +512,13 @@ impl SharePage {
                 )
                 .child(btn(
                     "share-open-bulbs",
-                    t(cx, "share_open_bulbs"),
+                    t(cx, "share_open_devices"),
                     Look::Plain,
                     true,
                     false,
                     None,
                     theme,
-                    move |_, _, cx| lueur.update(cx, |l, cx| l.show(View::Bulbs, cx)),
+                    move |_, _, cx| lueur.update(cx, |l, cx| l.show(View::Devices, cx)),
                 ))
         });
         let looking = (!s.share.visible.is_empty())
@@ -510,7 +545,7 @@ impl SharePage {
         index: usize,
         v: &Visible,
         s: &Snapshot,
-        count: usize,
+        count: Count,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -539,11 +574,15 @@ impl SharePage {
             }
         };
         let action: SharedString = match sent {
-            _ if count == 0 => t(cx, "share_send_none"),
-            None | Some(Sent::Waiting) => tn(cx, "share_send_n", count).into(),
+            _ if count == Count::default() => t(cx, "share_send_none"),
+            None | Some(Sent::Waiting) => match (count.bulbs, count.covers) {
+                (n, 0) => tn(cx, "share_send_n", n).into(),
+                (0, n) => tn(cx, "share_send_covers_n", n).into(),
+                _ => t(cx, "share_send_both"),
+            },
             _ => t(cx, "share_send_again"),
         };
-        let disabled = count == 0 || sending || sent == Some(Sent::Waiting);
+        let disabled = count == Count::default() || sending || sent == Some(Sent::Waiting);
         let aria: SharedString = fill(
             &t(cx, "share_send_to"),
             &[("action", &action), ("host", &v.host)],
@@ -659,10 +698,12 @@ struct Snapshot {
     share: ShareStatus,
     /// How long this computer stays visible from now, if it is.
     left: Option<Duration>,
-    /// How many bulbs this computer would send, once known.
-    bulbs: Option<usize>,
+    /// What this computer would send, once known.
+    ready: Option<Count>,
     /// The devices the room's lights already have.
     known: Vec<String>,
+    /// The curtains the room already has.
+    known_covers: Vec<String>,
     lang: Lang,
 }
 
@@ -671,31 +712,64 @@ impl Snapshot {
         Snapshot {
             share: l.share.clone(),
             left: l.visible_left(),
-            bulbs: l.share_bulbs,
+            ready: l.share_ready,
             known: l
                 .config
                 .bindings
                 .iter()
                 .map(|b| b.device_id.clone())
                 .collect(),
+            known_covers: l.config.covers.iter().map(|c| c.id.clone()).collect(),
             lang: l.lang(),
         }
     }
 }
 
-/// Accepted bulbs, into the room, and what that did said once.
-fn take_bulbs(l: &mut Lueur, bulbs: &[SharedBulb], cx: &mut Context<Lueur>) {
-    if bulbs.is_empty() {
+/// The brands of the curtains in `covers` that need a pairing or a sign-in
+/// here, each once.
+fn covers_needing<'a>(covers: impl Iterator<Item = &'a Cover>) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for family in covers.map(|c| c.kind.family()) {
+        let name = cover_brand(family);
+        let free = family.pairing() == Pairing::Open && family != Family::Tuya;
+        if !free && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// "Philips Hue, Nanoleaf and Smart Life", or nothing for no name.
+fn listed(names: &[&str], and: &str) -> Option<String> {
+    let (last, before) = names.split_last()?;
+    Some(if before.is_empty() {
+        last.to_string()
+    } else {
+        format!("{}{and}{last}", before.join(", "))
+    })
+}
+
+/// What was accepted, into the room, and what that did said once.
+fn take_gift(l: &mut Lueur, gift: &Gift, cx: &mut Context<Lueur>) {
+    if gift.is_empty() {
         return;
     }
     let lang = l.lang();
     let mut merged = merge::Merged::default();
     l.edit(cx, |c| {
-        merged = merge(c, bulbs, |c: &AppConfig| {
-            crate::views::bulbs::actions::fresh_name(lang, c)
+        merged = merge(c, &gift.bulbs, |c: &AppConfig| {
+            crate::views::devices::actions::fresh_name(lang, c)
         });
+        merged.covers_updated = rename_known(c, &gift.covers);
     });
-    let text = merged_text(lang, merged.added.len(), merged.updated);
+    let before = l.config.covers.len();
+    l.add_covers(gift.covers.clone(), cx);
+    merged.covers_added = l.config.covers.len() - before;
+    if merged.covers_added > 0 {
+        // Their hubs are offered for pairing on their page.
+        l.search_covers(true, cx);
+    }
+    let text = merged_text(lang, &merged);
     match merged.added.first().cloned() {
         Some(first) => {
             let place = Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -708,21 +782,36 @@ fn take_bulbs(l: &mut Lueur, bulbs: &[SharedBulb], cx: &mut Context<Lueur>) {
             let label = l.t("share_place");
             l.inform_with(text, label, place, cx);
         }
+        None if merged.covers_added > 0 => {
+            let see = Rc::new(|_: &mut Window, cx: &mut App| {
+                model(cx).update(cx, |l, cx| l.show(View::Covers, cx));
+            });
+            let label = l.t("share_open_covers");
+            l.inform_with(text, label, see, cx);
+        }
         None => l.inform(text, cx),
     }
 }
 
-/// "3 bulbs added, 2 updated."
-fn merged_text(lang: Lang, added: usize, updated: usize) -> String {
-    match (added, updated) {
-        (0, n) => format!("{}.", i18n::counted(lang, "share_updated_only", n)),
-        (n, 0) => format!("{}.", i18n::counted(lang, "share_added", n)),
-        (a, u) => format!(
-            "{}, {}.",
-            i18n::counted(lang, "share_added", a),
-            i18n::counted(lang, "share_updated", u)
-        ),
-    }
+/// "3 bulbs added, 2 updated, 1 curtain added."
+fn merged_text(lang: Lang, merged: &merge::Merged) -> String {
+    let added = merged.added.len();
+    let updated = if added > 0 {
+        "share_updated"
+    } else {
+        "share_updated_only"
+    };
+    let parts: Vec<String> = [
+        ("share_added", added),
+        (updated, merged.updated),
+        ("share_covers_added", merged.covers_added),
+        ("share_covers_updated", merged.covers_updated),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(key, n)| i18n::counted(lang, key, n))
+    .collect();
+    format!("{}.", parts.join(", "))
 }
 
 /// Whole minutes left, rounded up: the last seconds still read "1 minute".
@@ -851,7 +940,7 @@ impl Render for SharePage {
             .share
             .offers
             .last()
-            .map(|o| offer_title(s.lang, &o.host, o.bulbs.len()).into())
+            .map(|o| offer_title(s.lang, &o.host, Count::of(&o.gift)).into())
             .unwrap_or_default();
         let receive = self.receive(&s, &theme, cx);
         let send = self.send_half(&s, &theme, cx);
@@ -937,12 +1026,37 @@ mod tests {
 
     #[test]
     fn what_an_accepted_offer_did_reads_as_one_sentence() {
-        assert_eq!(merged_text(Lang::En, 3, 2), "3 bulbs added, 2 updated.");
+        let says = |lang, bulbs: (usize, usize), covers: (usize, usize)| {
+            merged_text(
+                lang,
+                &merge::Merged {
+                    added: vec![String::new(); bulbs.0],
+                    updated: bulbs.1,
+                    covers_added: covers.0,
+                    covers_updated: covers.1,
+                },
+            )
+        };
+        assert_eq!(says(Lang::En, (3, 2), (0, 0)), "3 bulbs added, 2 updated.");
         assert_eq!(
-            merged_text(Lang::Fr, 3, 2),
-            "3 ampoules ajoutées, 2 mises à jour."
+            says(Lang::Fr, (3, 2), (1, 0)),
+            "3 ampoules ajoutées, 2 mises à jour, 1 rideau ajouté."
         );
-        assert_eq!(merged_text(Lang::Fr, 1, 0), "1 ampoule ajoutée.");
-        assert_eq!(merged_text(Lang::En, 0, 1), "1 bulb updated.");
+        assert_eq!(says(Lang::Fr, (1, 0), (0, 0)), "1 ampoule ajoutée.");
+        assert_eq!(says(Lang::En, (0, 1), (0, 0)), "1 bulb updated.");
+        assert_eq!(
+            says(Lang::En, (0, 0), (2, 1)),
+            "2 curtains added, 1 curtain updated."
+        );
+    }
+
+    #[test]
+    fn brands_are_listed_as_one_says_them() {
+        assert_eq!(listed(&[], " et "), None);
+        assert_eq!(listed(&["Bond"], " et ").as_deref(), Some("Bond"));
+        assert_eq!(
+            listed(&["A", "B", "C"], " et ").as_deref(),
+            Some("A, B et C")
+        );
     }
 }
