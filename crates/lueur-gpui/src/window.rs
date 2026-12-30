@@ -246,22 +246,15 @@ impl MainWindow {
             &[("version", version.as_str())],
         ));
         Some(
-            ui::pressable("update", theme)
-                .role(Role::Button)
-                .aria_label(SharedString::from(format!("{label}. {tip}")))
-                .tooltip(ui::tip(tip))
-                .h(px(24.0))
-                .px(px(size::S3))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(theme.active_soft)
-                .text_size(px(size::T_SM))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.active_text)
-                .child(label)
-                .on_click(|_, _, cx| crate::app::restart_into_update(cx))
-                .into_any_element(),
+            // Neutral: amber is kept for light.
+            ui::button("update", label.clone(), false, theme, |_, _, cx| {
+                crate::app::restart_into_update(cx)
+            })
+            .aria_label(SharedString::from(format!("{label}. {tip}")))
+            .tooltip(ui::tip(tip))
+            .h(px(24.0))
+            .text_size(px(size::T_SM))
+            .into_any_element(),
         )
     }
 
